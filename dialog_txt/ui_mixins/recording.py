@@ -5,13 +5,22 @@ import time
 import re
 import webbrowser
 from datetime import datetime
+from pathlib import Path
 
 import tkinter as tk
 from tkinter import messagebox
 
 from ..models import RecordingError
 from ..recording import DualTrackRecorder
-from ..storage import discard_failed_session, create_session_dir, update_session_metadata, write_initial_metadata
+from ..storage import (
+    clean_staging_workspace,
+    create_staged_session,
+    discard_failed_session,
+    publish_staged_session,
+    recordings_root,
+    update_session_metadata,
+    write_initial_metadata,
+)
 from ..ui_layout import (
     set_record_button_style,
     set_recording_ui_state,
@@ -54,34 +63,44 @@ class RecordingMixin:
             return
         self._stop_idle_level_monitor()
 
-        created_at, session_dir = create_session_dir()
+        configured_destination = self.app_settings.get("recordings_directory")
+        self.recording_destination = (
+            Path(configured_destination).expanduser().absolute() if configured_destination else recordings_root()
+        )
+        session_dir = None
         self_label, other_label = self._current_speaker_labels()
-        write_initial_metadata(
-            session_dir=session_dir,
-            created_at=created_at,
-            mic_name=selected_mic.name,
-            desktop_source=self._sound_device_name(speaker),
-        )
-        self._save_app_settings()
-
-        recorder = DualTrackRecorder(
-            mic=mic,
-            desktop=desktop_loopback,
-            session_dir=session_dir,
-            level_callback=lambda source, level: self.event_queue.put(("level", source, level)),
-            error_callback=lambda error: self.event_queue.put(("recording_error", error, recorder)),
-        )
-        self.recorder = recorder
-        self.active_session_dir = session_dir
-        self.recording_started_at = time.time()
-        self._set_levels_to_zero()
         try:
-            self.recorder.start()
-        except RecordingError as exc:
-            try:
-                discard_failed_session(session_dir)
-            except OSError as cleanup_error:
-                self._log_event(str(cleanup_error), error=True)
+            created_at, session_dir, self.recording_staging_lock = create_staged_session(
+                self.recording_destination
+            )
+            write_initial_metadata(
+                session_dir=session_dir,
+                created_at=created_at,
+                mic_name=selected_mic.name,
+                desktop_source=self._sound_device_name(speaker),
+            )
+            self._save_app_settings()
+            recorder = DualTrackRecorder(
+                mic=mic,
+                desktop=desktop_loopback,
+                session_dir=session_dir,
+                level_callback=lambda source, level: self.event_queue.put(("level", source, level)),
+                error_callback=lambda error: self.event_queue.put(("recording_error", error, recorder)),
+            )
+            self.recorder = recorder
+            self.active_session_dir = session_dir
+            self.recording_started_at = time.time()
+            self._set_levels_to_zero()
+            recorder.start()
+        except (OSError, RecordingError) as exc:
+            if session_dir is not None:
+                try:
+                    discard_failed_session(session_dir, parent=session_dir.parent)
+                except OSError as cleanup_error:
+                    self._log_event(str(cleanup_error), error=True)
+                finally:
+                    self.recording_staging_lock.close()
+                    clean_staging_workspace(session_dir.parent)
             self.recorder = None
             self.recording_started_at = None
             self.active_session_dir = None
@@ -119,33 +138,16 @@ class RecordingMixin:
         try:
             recorder.stop()
         except Exception as exc:
-            self._set_recording_ui_state(is_recording=False)
-            self.recording_started_at = None
-            self.active_session_dir = None
-            self._set_levels_to_zero()
-            self._set_status(self._tr("status_recording_error"), error=True)
-            self._refresh_recordings()
-            self._log_event(self._tr("log_recording_error", error=exc), error=True)
-            messagebox.showerror(self._tr("title_recording_error"), str(exc))
-            if restart_level_monitor:
-                self._start_idle_level_monitor(restart=True)
+            self._report_unsaved_recording(exc, restart_level_monitor)
             return
 
         try:
             recorder.raise_if_failed()
         except RecordingError as exc:
-            self._log_event(self._tr("log_recording_error", error=exc), error=True)
             if not device_change:
-                self._set_recording_ui_state(is_recording=False)
-                self.recording_started_at = None
-                self.active_session_dir = None
-                self._set_levels_to_zero()
-                self._set_status(self._tr("status_recording_error"), error=True)
-                self._refresh_recordings()
-                messagebox.showerror(self._tr("title_recording_error"), str(exc))
-                if restart_level_monitor:
-                    self._start_idle_level_monitor(restart=True)
+                self._report_unsaved_recording(exc, restart_level_monitor)
                 return
+            self._log_event(self._tr("log_recording_error", error=exc), error=True)
 
         duration = 0
         if self.recording_started_at is not None:
@@ -157,8 +159,17 @@ class RecordingMixin:
 
         session_dir = self.active_session_dir
         if session_dir:
-            update_session_metadata(session_dir, duration, ended_at=stopped_at)
-            self._apply_pending_short_name(session_dir)
+            try:
+                self._apply_pending_short_name(session_dir)
+                update_session_metadata(session_dir, duration, ended_at=stopped_at)
+                published = publish_staged_session(session_dir, self.recording_destination)
+            except OSError as exc:
+                self._report_unsaved_recording(exc, restart_level_monitor)
+                return
+
+            self.recording_staging_lock.close()
+            clean_staging_workspace(session_dir.parent)
+            session_dir = published
 
         duration_text = format_seconds(duration)
         if auto_transcribe:
@@ -176,6 +187,20 @@ class RecordingMixin:
             self._enqueue_transcriptions([session_dir])
         elif stopped_at is None:
             self._start_next_transcription_from_queue()
+
+    def _report_unsaved_recording(self, error: Exception, restart_level_monitor: bool) -> None:
+        if self.active_session_dir is not None:
+            self.recording_staging_lock.close()
+        message = self._tr("msg_recording_retained", error=error, path=self.active_session_dir)
+        self.active_session_dir = None
+        self.recording_started_at = None
+        self._set_recording_ui_state(is_recording=False)
+        self._set_levels_to_zero()
+        self._set_status(self._tr("status_recording_error"), error=True)
+        self._log_event(message, error=True)
+        messagebox.showerror(self._tr("title_recording_error"), message)
+        if restart_level_monitor:
+            self._start_idle_level_monitor(restart=True)
 
     def _tick_recording_timer(self) -> None:
         if self.recorder is None or self.recording_started_at is None:

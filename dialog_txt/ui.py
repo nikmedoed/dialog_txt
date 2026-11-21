@@ -12,7 +12,7 @@ from .network_whisper import join_server_address, split_server_address
 from .numpy_compat import apply_numpy_fromstring_compat_patch
 from .recording import DualTrackLevelMonitor, DualTrackRecorder
 from .settings import load_app_settings
-from .storage import ensure_recordings_root, set_recordings_root
+from .storage import ensure_recordings_root, read_session_metadata, recover_staged_sessions, set_recordings_root
 from .transcription import WhisperTranscriber
 from .system_events import WindowsSessionEvents
 from .ui_mixins import (
@@ -141,6 +141,7 @@ class App(
         self.network_whisper_port_var.trace_add("write", self._schedule_settings_save)
         self._migrate_legacy_session_aliases()
         self._refresh_microphones()
+        self._recover_recordings()
         self._refresh_recordings()
         self._set_levels_to_zero()
         self._start_idle_level_monitor()
@@ -151,6 +152,20 @@ class App(
             self.system_events = WindowsSessionEvents(self, self._signal_system_stop)
         except OSError as exc:
             self._log_event(self._tr("system_events_error", error=exc), error=True)
+
+    def _recover_recordings(self) -> None:
+        try:
+            for local, published, error in recover_staged_sessions():
+                if error is not None:
+                    self._log_event(self._tr("log_recording_recovery_failed", path=local, error=error), error=True)
+                elif published is None:
+                    self._log_event(self._tr("log_recording_destination_unknown", path=local), error=True)
+                elif read_session_metadata(published).get("interrupted"):
+                    self._log_event(self._tr("log_recording_interrupted", path=published), error=True)
+                else:
+                    self._log_event(self._tr("log_recording_recovered", path=published))
+        except OSError as error:
+            self._log_event(self._tr("log_recording_error", error=error), error=True)
 
     def _network_whisper_url(self) -> str:
         return join_server_address(
