@@ -68,7 +68,7 @@ def main():
                     app._apply_localization()
                     app.update_idletasks()
                     row = app.trim_selected_button.master
-                    assert row.winfo_reqwidth() < 530, (language, row.winfo_reqwidth())
+                    assert row.winfo_reqwidth() < 600, (language, row.winfo_reqwidth())
                     assert app.trim_selected_button.grid_info()["row"] == 0
                 assert editor.cursor == editor.cutoff == 30
                 actual_player = editor.player

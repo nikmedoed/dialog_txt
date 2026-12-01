@@ -91,6 +91,8 @@ class App(
         self.recording_alias_session: Path | None = None
         self.recording_alias_original_value = ""
         self.pending_short_name_var = tk.StringVar()
+        self.pending_language_var = tk.StringVar(value=self.app_settings["recording_language"])
+        self.recording_language_editor = None
         self.trim_window = None
         self.system_events = None
 
@@ -131,6 +133,7 @@ class App(
         self.model_var.trace_add("write", self._schedule_settings_save)
         self.device_var.trace_add("write", self._schedule_settings_save)
         self.language_var.trace_add("write", self._schedule_settings_save)
+        self.pending_language_var.trace_add("write", self._schedule_settings_save)
         self.beam_size_var.trace_add("write", self._schedule_settings_save)
         self.vad_filter_var.trace_add("write", self._schedule_settings_save)
         self.compute_type_var.trace_add("write", self._schedule_settings_save)

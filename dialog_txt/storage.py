@@ -382,6 +382,20 @@ def latest_transcription_batch_sessions(sessions: list[Path]) -> set[Path]:
     return {session for session, batch in batches.items() if batch == latest}
 
 
+def read_session_language(session_dir: Path, fallback: str) -> str:
+    value = read_session_metadata(session_dir).get("language")
+    return value.strip() if isinstance(value, str) and value.strip() else fallback
+
+
+def write_session_language(session_dir: Path, language: str) -> None:
+    language = language.strip()
+    if not language:
+        raise ValueError("Language cannot be empty")
+    payload = read_session_metadata(session_dir)
+    payload["language"] = language
+    write_session_metadata(session_dir, payload)
+
+
 def read_session_alias(session_dir: Path) -> str:
     payload = read_session_metadata(session_dir)
     return " ".join(str(payload.get("short_name", "")).split())

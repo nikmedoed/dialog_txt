@@ -53,7 +53,7 @@ class ServerControls:
         self.log_identity = None
         self.log_timer = None
         self.progress_buckets: dict[str, int] = {}
-        self.button = ttk.Button(row, command=self.toggle)
+        self.button = ttk.Button(row, command=self.toggle, width=0)
         self.button.grid(row=0, column=6, sticky="w", padx=(0, 4))
         self.render()
         if (APP_ROOT / ".server" / "process.json").is_file():

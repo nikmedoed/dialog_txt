@@ -20,6 +20,7 @@ from ..storage import (
     recordings_root,
     update_session_metadata,
     write_initial_metadata,
+    write_session_language,
 )
 from ..ui_layout import (
     set_record_button_style,
@@ -79,6 +80,7 @@ class RecordingMixin:
                 mic_name=selected_mic.name,
                 desktop_source=self._sound_device_name(speaker),
             )
+            write_session_language(session_dir, self.pending_language_var.get().strip() or "auto")
             self._save_app_settings()
             recorder = DualTrackRecorder(
                 mic=mic,
@@ -160,6 +162,7 @@ class RecordingMixin:
         session_dir = self.active_session_dir
         if session_dir:
             try:
+                write_session_language(session_dir, self.pending_language_var.get().strip() or "auto")
                 self._apply_pending_short_name(session_dir)
                 update_session_metadata(session_dir, duration, ended_at=stopped_at)
                 published = publish_staged_session(session_dir, self.recording_destination)

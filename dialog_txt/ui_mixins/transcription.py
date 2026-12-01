@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import queue
 import threading
 import time
@@ -8,10 +10,10 @@ from uuid import uuid4
 from pathlib import Path
 from typing import Literal
 
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 from ..models import TranscriptionCancelled, TranscriptionOptions
-from ..storage import discover_sessions, resolve_track_paths, transcript_path, mark_transcription_batch
+from ..storage import discover_sessions, resolve_track_paths, transcript_path, mark_transcription_batch, read_session_language
 from ..transcription_backends import (
     is_transcription_library_installed,
     normalize_transcription_library,
@@ -20,6 +22,10 @@ from ..network_whisper import transcribe_over_network
 
 
 class TranscriptionMixin:
+    def _set_progress(self, percent: int) -> None:
+        self.progress.configure(value=percent)
+        ttk.Style(self).configure("Labeled.Horizontal.TProgressbar", text=f"{percent}%")
+
     def _transcribe_selected(self) -> None:
         sessions = self._selected_sessions()
         if not sessions:
@@ -171,10 +177,10 @@ class TranscriptionMixin:
                 return "pause"
 
         self.cancel_transcription_event.clear()
-        self.progress.configure(value=0)
-        self.progress_label.configure(text="0%")
+        self._set_progress(0)
         self.last_progress_log_bucket = -1
         options = self._current_transcription_options()
+        options = replace(options, language=read_session_language(session_dir, options.language))
         self._set_transcription_ui_state(is_running=True)
         self._set_status(self._tr("status_transcription_active", session=session_dir.name))
         self._log_event(
@@ -316,8 +322,7 @@ class TranscriptionMixin:
         if kind == "progress":
             _, message, pct = event
             pct_int = int(max(0, min(100, pct)))
-            self.progress.configure(value=pct_int)
-            self.progress_label.configure(text=f"{pct_int}%")
+            self._set_progress(pct_int)
             self._set_status(message, log=False)
             progress_bucket = pct_int // 10
             if progress_bucket > self.last_progress_log_bucket:
@@ -329,8 +334,7 @@ class TranscriptionMixin:
 
         self.current_transcription_session = None
         self._set_transcription_ui_state(is_running=False)
-        self.progress.configure(value=0)
-        self.progress_label.configure(text="0%")
+        self._set_progress(0)
         self._refresh_recordings()
 
         if kind == "done":

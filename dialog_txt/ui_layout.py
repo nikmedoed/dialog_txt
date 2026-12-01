@@ -90,7 +90,23 @@ def build_ui(app) -> None:
     style.configure("ErrorStatus.TLabel", foreground="#b42318")
     style.configure("Monitor.TButton", padding=(4, 2), anchor=tk.CENTER)
     style.configure("Download.TButton", padding=0, anchor=tk.CENTER)
+    if sys.platform == "win32":
+        from .windows_tinted_button import configure_tinted_button
+        try:
+            configure_tinted_button(app, style)
+        except (OSError, tk.TclError):
+            style.configure("Folder.TButton", background="#d9efff")
+    else:
+        style.configure("Folder.TButton", background="#d9efff")
     style.configure("Compact.Horizontal.TProgressbar", thickness=8)
+    style.element_create("ProgressText.label", "from", "default", "Label.label")
+    style.layout("Labeled.Horizontal.TProgressbar", [
+        ("Horizontal.Progressbar.trough", {"sticky": "nswe", "children": [
+            ("Horizontal.Progressbar.pbar", {"side": "left", "sticky": "ns"}),
+        ]}),
+        ("ProgressText.label", {"sticky": ""}),
+    ])
+    style.configure("Labeled.Horizontal.TProgressbar", text="0%", foreground="#202020")
 
     top = ttk.Frame(app, padding=6)
     top.pack(fill=tk.BOTH, expand=True)
@@ -172,9 +188,13 @@ def build_ui(app) -> None:
     name_row.columnconfigure(1, weight=1)
     app.pending_short_name_label = ttk.Label(name_row, text=app._tr("label_next_short_name"))
     app.pending_short_name_label.grid(row=0, column=0, sticky=tk.W, padx=(0, 4))
-    app.pending_short_name_entry = ttk.Entry(name_row, width=29,
+    app.pending_short_name_entry = ttk.Entry(name_row, width=20,
                                            textvariable=app.pending_short_name_var)
     app.pending_short_name_entry.grid(row=0, column=1, sticky=tk.EW)
+    app.pending_language_combo = ttk.Combobox(name_row, width=4, values=("ru", "en", "auto"),
+                                               textvariable=app.pending_language_var)
+    app.pending_language_combo.grid(row=0, column=2, padx=(4, 0))
+    HoverTooltip(app.pending_language_combo, lambda: app._tr("tooltip_recording_language"))
     app._update_status_line()
 
     app.transcribe_box = ttk.LabelFrame(top, text=app._tr("group_transcription"), padding=6)
@@ -182,7 +202,7 @@ def build_ui(app) -> None:
     app.transcribe_box.columnconfigure(1, weight=1)
 
     primary_row = ttk.Frame(app.transcribe_box)
-    primary_row.grid(row=0, column=0, columnspan=4, sticky=tk.EW)
+    primary_row.grid(row=0, column=0, columnspan=5, sticky=tk.EW)
     primary_row.columnconfigure(2, weight=1)
     primary_row.columnconfigure(4, weight=1)
     app.auto_transcribe_check = ttk.Checkbutton(
@@ -201,7 +221,7 @@ def build_ui(app) -> None:
     app.other_label_entry.grid(row=0, column=4, sticky=tk.EW)
 
     backend_row = ttk.Frame(app.transcribe_box)
-    backend_row.grid(row=1, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+    backend_row.grid(row=1, column=0, columnspan=5, sticky=tk.W, pady=(4, 0))
     app.library_label = ttk.Label(backend_row, text=app._tr("label_library"))
     app.library_label.grid(row=0, column=0, sticky=tk.W)
     app.library_combo = ttk.Combobox(
@@ -245,7 +265,7 @@ def build_ui(app) -> None:
     app.compute_type_combo.grid(row=0, column=7, sticky=tk.W)
 
     options_row = ttk.Frame(app.transcribe_box)
-    options_row.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+    options_row.grid(row=2, column=0, columnspan=5, sticky=tk.W, pady=(4, 0))
     app.vad_filter_check = ttk.Checkbutton(
         options_row,
         text=app._tr("vad_filter"),
@@ -264,17 +284,8 @@ def build_ui(app) -> None:
         variable=app.transcribe_mix_track_var,
     )
     app.transcribe_mix_track_check.grid(row=0, column=2, sticky=tk.W, padx=(0, 8))
-    app.language_label = ttk.Label(options_row, text=app._tr("label_language"))
-    app.language_label.grid(row=0, column=3, sticky=tk.W)
-    app.language_combo = ttk.Combobox(
-        options_row,
-        width=5,
-        values=["ru", "en", "auto"],
-        textvariable=app.language_var,
-    )
-    app.language_combo.grid(row=0, column=4, sticky=tk.W, padx=(3, 8))
     app.beam_label = ttk.Label(options_row, text=app._tr("label_beam"))
-    app.beam_label.grid(row=0, column=5, sticky=tk.W)
+    app.beam_label.grid(row=0, column=3, sticky=tk.W)
     app.beam_spinbox = ttk.Spinbox(
         options_row,
         from_=1,
@@ -282,116 +293,123 @@ def build_ui(app) -> None:
         width=4,
         textvariable=app.beam_size_var,
     )
-    app.beam_spinbox.grid(row=0, column=6, sticky=tk.W)
+    app.beam_spinbox.grid(row=0, column=4, sticky=tk.W)
 
-    network_row = ttk.Frame(app.transcribe_box)
-    network_row.grid(row=3, column=0, columnspan=4, sticky=tk.EW, pady=(4, 0))
-    network_row.columnconfigure(3, weight=1)
+    server_progress_row = ttk.Frame(top)
+    server_progress_row.pack(fill=tk.X, pady=(6, 0))
+    server_progress_row.columnconfigure(1, weight=1)
+    app.server_box = ttk.LabelFrame(server_progress_row, text=app._tr("group_server"), padding=6)
+    app.server_box.grid(row=0, column=0, sticky=tk.W)
+    network_row = app.server_box
     app.transcription_mode_label = ttk.Label(network_row, text=app._tr("label_transcription_mode"))
     app.transcription_mode_label.grid(row=0, column=0, sticky=tk.W)
-    app.transcription_mode_combo = ttk.Combobox(network_row, state="readonly", width=8, values=["local", "network"], textvariable=app.transcription_mode_var)
+    app.transcription_mode_combo = ttk.Combobox(network_row, state="readonly", width=7, values=["local", "network"], textvariable=app.transcription_mode_var)
     app.transcription_mode_combo.grid(row=0, column=1, sticky=tk.W, padx=(3, 8))
+    def resize_mode_combo(*_args):
+        app.transcription_mode_combo.configure(width=max(5, len(app.transcription_mode_var.get())))
+    app.transcription_mode_var.trace_add("write", resize_mode_combo)
+    resize_mode_combo()
     app.network_url_label = ttk.Label(network_row, text=app._tr("label_network_url"))
     app.network_url_label.grid(row=0, column=2, sticky=tk.W)
     app.network_url_entry = ttk.Entry(
-        network_row, width=12, textvariable=app.network_whisper_address_var
+        network_row, width=11, textvariable=app.network_whisper_address_var
     )
     app.network_url_entry.grid(row=0, column=3, sticky=tk.EW, padx=(3, 8))
     app.network_url_entry.bind("<<Paste>>", app._paste_network_whisper_url)
     app.network_port_label = ttk.Label(network_row, text=app._tr("server_port"))
     app.network_port_label.grid(row=0, column=4, sticky=tk.W)
     app.network_port_entry = ttk.Entry(
-        network_row, width=6, textvariable=app.network_whisper_port_var
+        network_row, width=5, textvariable=app.network_whisper_port_var
     )
     app.network_port_entry.grid(row=0, column=5, padx=(3, 8))
-    app.choose_recordings_directory_button = ttk.Button(
-        network_row,
-        text=app._tr("btn_recordings_directory"),
-        command=app._choose_recordings_directory,
-    )
-    app.choose_recordings_directory_button.grid(row=0, column=7, sticky=tk.W)
     if sys.platform == "win32":
         from .server_ui import ServerControls
 
         app.server_controls = ServerControls(app, network_row)
 
-    app.progress_label_title = ttk.Label(app.transcribe_box, text=app._tr("label_progress"))
-    app.progress_label_title.grid(row=4, column=0, sticky=tk.W, pady=(6, 0))
-    app.progress = ttk.Progressbar(app.transcribe_box, mode="determinate", maximum=100)
-    app.progress.grid(row=4, column=1, sticky=tk.EW, pady=(6, 0), padx=(6, 0))
-    app.progress_label = ttk.Label(app.transcribe_box, text="0%")
-    app.progress_label.grid(row=4, column=2, sticky=tk.W, padx=(6, 0), pady=(6, 0))
-
+    progress_box = ttk.Frame(server_progress_row)
+    progress_box.grid(row=0, column=1, sticky=tk.NSEW, padx=(8, 0), pady=(8, 0))
+    progress_box.columnconfigure(0, weight=1)
+    progress_box.rowconfigure(0, weight=1)
+    app.progress = ttk.Progressbar(progress_box, mode="determinate", maximum=100, length=50,
+                                   style="Labeled.Horizontal.TProgressbar")
+    app.progress.grid(row=0, column=0, sticky=tk.NSEW, pady=1)
     app.cancel_transcribe_button = ttk.Button(
-        app.transcribe_box,
-        text=app._tr("cancel"),
-        command=app._cancel_transcription,
+        progress_box, text=app._tr("cancel"), command=app._cancel_transcription,
         state=tk.DISABLED,
     )
-    app.cancel_transcribe_button.grid(row=4, column=3, sticky=tk.E, padx=(6, 0), pady=(6, 0))
+    app.cancel_transcribe_button.grid(row=0, column=1, sticky=tk.NSEW, padx=(4, 0))
 
     app.recordings_box = ttk.LabelFrame(top, text=app._tr("group_recordings"), padding=6)
     app.recordings_box.pack(fill=tk.BOTH, expand=True, pady=(6, 0))
 
     recordings_actions = ttk.Frame(app.recordings_box)
     recordings_actions.pack(fill=tk.X, pady=(0, 4))
+    for column in range(7):
+        recordings_actions.columnconfigure(column, weight=1)
     app.transcribe_selected_button = ttk.Button(
         recordings_actions,
         text=app._tr("btn_queue_selected"),
         command=app._transcribe_selected,
     )
-    app.transcribe_selected_button.grid(row=0, column=0, sticky=tk.W)
+    app.transcribe_selected_button.grid(row=0, column=0, sticky=tk.EW)
     app.queue_untranscribed_button = ttk.Button(
         recordings_actions,
         text=app._tr("btn_queue_untranscribed"),
         command=app._queue_untranscribed,
     )
-    app.queue_untranscribed_button.grid(row=0, column=1, sticky=tk.W, padx=(4, 0))
+    app.queue_untranscribed_button.grid(row=0, column=1, sticky=tk.EW, padx=(4, 0))
     app.refresh_recordings_button = ttk.Button(
         recordings_actions,
         text=app._tr("btn_refresh_list"),
         command=app._refresh_recordings,
     )
-    app.refresh_recordings_button.grid(row=0, column=2, sticky=tk.W, padx=(4, 0))
+    app.refresh_recordings_button.grid(row=0, column=2, sticky=tk.EW, padx=(4, 0))
     app.open_folder_button = ttk.Button(
         recordings_actions,
         text=app._tr("btn_open_folder"),
         command=app._open_selected_folder,
     )
-    app.open_folder_button.grid(row=0, column=3, sticky=tk.W, padx=(4, 0))
+    app.open_folder_button.grid(row=0, column=3, sticky=tk.EW, padx=(4, 0))
     app.delete_selected_button = ttk.Button(
         recordings_actions,
         text=app._tr("btn_delete_selected"),
         command=app._delete_selected_recordings,
     )
-    app.delete_selected_button.grid(row=0, column=4, sticky=tk.W, padx=(4, 0))
+    app.delete_selected_button.grid(row=0, column=4, sticky=tk.EW, padx=(4, 0))
     app.trim_selected_button = ttk.Button(
         recordings_actions, text=app._tr("btn_trim"), command=app._trim_selected_recording,
     )
-    app.trim_selected_button.grid(row=0, column=5, sticky=tk.W, padx=(4, 0))
+    app.trim_selected_button.grid(row=0, column=5, sticky=tk.EW, padx=(4, 0))
 
-    columns = ("session", "short_name", "duration", "audio", "txt", "queue", "download")
+    app.choose_recordings_directory_button = ttk.Button(
+        recordings_actions, style="Folder.TButton",
+        text=app._tr("btn_recordings_directory"), command=app._choose_recordings_directory,
+    )
+    app.choose_recordings_directory_button.grid(row=0, column=6, sticky=tk.EW, padx=(4, 0))
+
+    columns = ("session", "short_name", "language", "duration", "audio", "txt", "queue", "download")
     app.recordings_tree = ttk.Treeview(app.recordings_box, columns=columns,
-                                     displaycolumns=("session", "short_name", "duration", "audio", "txt", "queue", "download"),
+                                     displaycolumns=("session", "short_name", "language", "duration", "audio", "txt", "queue", "download"),
                                      show="headings")
     app.recordings_tree.heading("download", text="DL")
     app.recordings_tree.column("download", width=26, minwidth=26, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.heading("session", text=app._tr("col_session"))
     app.recordings_tree.heading("short_name", text=app._tr("col_short_name"))
+    app.recordings_tree.heading("language", text=app._tr("col_language"))
     app.recordings_tree.heading("duration", text=app._tr("col_duration"))
     app.recordings_tree.heading("audio", text=app._tr("col_audio"))
     app.recordings_tree.heading("txt", text=app._tr("col_txt"))
     app.recordings_tree.heading("queue", text=app._tr("col_queue"))
     app.recordings_tree.column("session", width=122, minwidth=100, anchor=tk.CENTER, stretch=False)
-    app.recordings_tree.column("short_name", width=180, minwidth=80, anchor=tk.W, stretch=True)
+    app.recordings_tree.column("short_name", width=145, minwidth=60, anchor=tk.W, stretch=True)
+    app.recordings_tree.column("language", width=38, minwidth=38, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.column("duration", width=70, minwidth=62, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.column("audio", width=48, minwidth=40, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.column("txt", width=32, minwidth=28, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.column("queue", width=48, minwidth=40, anchor=tk.CENTER, stretch=False)
     app.recordings_tree.pack(fill=tk.BOTH, expand=True)
     app.recordings_tree.tag_configure("latest_batch", background="#dff2df", foreground="#173d17")
-    app.latest_batch_legend = ttk.Label(app.recordings_box, text=app._tr("latest_batch_legend"))
-    app.latest_batch_legend.pack(anchor=tk.W, pady=(3, 0))
     app._download_icon = tk.PhotoImage(master=app, width=12, height=12)
     # Draw a crisp download arrow and tray without relying on font glyph metrics.
     app._download_icon.put("#263238", to=(5, 1, 7, 7))
@@ -407,6 +425,7 @@ def build_ui(app) -> None:
     app.recordings_tree.bind("<B1-Motion>", app._schedule_transcript_buttons, add="+")
     app.recordings_tree.bind("<ButtonRelease-1>", app._schedule_transcript_buttons, add="+")
     app.recordings_tree.bind("<<TreeviewSelect>>", app._on_recording_selected)
+    app.recordings_tree.bind("<ButtonRelease-1>", app._on_recording_language_click, add="+")
     app.recordings_tree.bind("<Double-1>", app._on_recording_double_click)
     app.recordings_tree.bind("<Delete>", app._on_recording_delete_key)
     app.recordings_tree.bind("<F2>", app._on_recording_rename_key)
@@ -447,7 +466,6 @@ def _install_settings_tooltips(app) -> None:
         ("tooltip_vad_filter", (app.vad_filter_check,)),
         ("tooltip_include_timestamps", (app.include_timestamps_check,)),
         ("tooltip_transcribe_mix_track", (app.transcribe_mix_track_check,)),
-        ("tooltip_language", (app.language_label, app.language_combo)),
         ("tooltip_beam", (app.beam_label, app.beam_spinbox)),
         ("tooltip_transcription_mode", (app.transcription_mode_label, app.transcription_mode_combo)),
         ("tooltip_network_url", (app.network_url_label, app.network_url_entry)),
@@ -465,6 +483,7 @@ def apply_localization(app, refresh_data: bool = False) -> None:
     app.ui_language_label.configure(text=app._tr("label_ui_language"))
     app.pending_short_name_label.configure(text=app._tr("label_next_short_name"))
     app.transcribe_box.configure(text=app._tr("group_transcription"))
+    app.server_box.configure(text=app._tr("group_server"))
     app.auto_transcribe_check.configure(text=app._tr("auto_transcribe_after_record"))
     app.self_label_label.configure(text=app._tr("label_speaker_mic"))
     app.other_label_label.configure(text=app._tr("label_speaker_desktop"))
@@ -473,7 +492,6 @@ def apply_localization(app, refresh_data: bool = False) -> None:
     app.library_label.configure(text=app._tr("label_library"))
     app.device_label.configure(text=app._tr("label_device"))
     app.model_label.configure(text=app._tr("label_model"))
-    app.language_label.configure(text=app._tr("label_language"))
     app.beam_label.configure(text=app._tr("label_beam"))
     app.compute_label.configure(text=app._tr("label_compute"))
     app.vad_filter_check.configure(text=app._tr("vad_filter"))
@@ -482,10 +500,8 @@ def apply_localization(app, refresh_data: bool = False) -> None:
     app.network_port_label.configure(text=app._tr("server_port"))
     if hasattr(app, "server_controls"):
         app.server_controls.render()
-    app.progress_label_title.configure(text=app._tr("label_progress"))
     app.cancel_transcribe_button.configure(text=app._tr("cancel"))
     app.recordings_box.configure(text=app._tr("group_recordings"))
-    app.latest_batch_legend.configure(text=app._tr("latest_batch_legend"))
     app.transcribe_selected_button.configure(text=app._tr("btn_queue_selected"))
     app.queue_untranscribed_button.configure(text=app._tr("btn_queue_untranscribed"))
     app.refresh_recordings_button.configure(text=app._tr("btn_refresh_list"))
@@ -495,6 +511,7 @@ def apply_localization(app, refresh_data: bool = False) -> None:
     app.choose_recordings_directory_button.configure(text=app._tr("btn_recordings_directory"))
     app.recordings_tree.heading("session", text=app._tr("col_session"))
     app.recordings_tree.heading("short_name", text=app._tr("col_short_name"))
+    app.recordings_tree.heading("language", text=app._tr("col_language"))
     app.recordings_tree.heading("duration", text=app._tr("col_duration"))
     app.recordings_tree.heading("audio", text=app._tr("col_audio"))
     app.recordings_tree.heading("txt", text=app._tr("col_txt"))
@@ -547,7 +564,6 @@ def set_transcription_ui_state(app, is_running: bool) -> None:
     app.library_combo.configure(state=tk.DISABLED if is_running else "readonly")
     app.device_combo.configure(state=tk.DISABLED if is_running else "readonly")
     app.model_combo.configure(state=tk.DISABLED if is_running else "readonly")
-    app.language_combo.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.beam_spinbox.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.vad_filter_check.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.compute_type_combo.configure(state=tk.DISABLED if is_running else "readonly")
@@ -578,3 +594,4 @@ def update_status_line(app) -> None:
     )
     app.mic_label.configure(text=f"Mic ({len(app.microphones)}):")
     app.output_label.configure(text=f"Out ({len(app.speakers)}):")
+

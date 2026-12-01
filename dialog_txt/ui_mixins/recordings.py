@@ -15,6 +15,8 @@ from ..storage import (
     latest_transcription_batch_sessions,
     ensure_recordings_root,
     read_session_alias,
+    read_session_language,
+    write_session_language,
     read_session_metadata,
     resolve_track_paths,
     recordings_root,
@@ -134,6 +136,7 @@ class RecordingsMixin:
 
     def _refresh_recordings(self) -> None:
         self._close_recording_alias_editor(commit=True)
+        self._close_recording_language_editor()
         for row in self.recordings_tree.get_children():
             self.recordings_tree.delete(row)
 
@@ -150,7 +153,7 @@ class RecordingsMixin:
                 tk.END,
                 iid=str(session_dir),
                 tags=("latest_batch",) if session_dir in latest_batch else (),
-                values=(display_name, short_name, duration_text, audio_status, txt_status, queue_status, ""),
+                values=(display_name, short_name, read_session_language(session_dir, self.language_var.get().strip() or "ru"), duration_text, audio_status, txt_status, queue_status, ""),
             )
         if sessions and not self.recordings_tree.selection():
             self.recordings_tree.selection_set(str(sessions[0]))
@@ -181,12 +184,47 @@ class RecordingsMixin:
             self.delete_selected_button.configure(state=tk.NORMAL)
 
     def _on_recording_double_click(self, event=None) -> str:
-        if event is not None and self.recordings_tree.identify_column(event.x) == self._recordings_tree_column_id("txt"):
+        if event is not None and self.recordings_tree.identify_column(event.x) in (self._recordings_tree_column_id("txt"), self._recordings_tree_column_id("language")):
             return "break"
         if event is not None and self._begin_recording_alias_edit_from_event(event):
             return "break"
         self._open_selected_folder()
         return "break"
+
+    def _close_recording_language_editor(self) -> None:
+        editor = self.recording_language_editor
+        self.recording_language_editor = None
+        if editor is not None:
+            editor.destroy()
+
+    def _on_recording_language_click(self, event) -> None:
+        tree = self.recordings_tree
+        row = tree.identify_row(event.y)
+        if not row or tree.identify_column(event.x) != self._recordings_tree_column_id("language"):
+            self._close_recording_language_editor()
+            return
+        self._close_recording_alias_editor(commit=True)
+        self._close_recording_language_editor()
+        bbox = tree.bbox(row, "language")
+        if not bbox:
+            return
+        editor = ttk.Combobox(tree, values=("ru", "en", "auto"), state="readonly")
+        current = read_session_language(Path(row), self.language_var.get().strip() or "ru")
+        if current not in editor["values"]:
+            editor.configure(values=(*editor["values"], current))
+        editor.set(current)
+        editor.place(x=bbox[0], y=bbox[1], width=max(bbox[2], 65), height=bbox[3])
+        self.recording_language_editor = editor
+        def selected(_event):
+            try:
+                write_session_language(Path(row), editor.get())
+                tree.set(row, "language", editor.get())
+            except OSError as exc:
+                messagebox.showerror(self._tr("title_error"), str(exc))
+            self._close_recording_language_editor()
+        editor.bind("<<ComboboxSelected>>", selected)
+        editor.bind("<Escape>", lambda _event: self._close_recording_language_editor())
+        editor.focus_set()
 
     def _on_recording_delete_key(self, _event=None) -> str:
         self._delete_selected_recordings()

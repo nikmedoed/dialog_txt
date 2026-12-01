@@ -60,7 +60,7 @@
   "btn_queue_selected": "Queue",
   "btn_queue_untranscribed": "All without TXT",
   "btn_refresh_list": "Refresh",
-  "btn_recordings_directory": "Recordings folder...",
+  "btn_recordings_directory": "Set folder",
   "btn_retranscribe": "Re-transcribe",
   "btn_transcribe_selected": "Transcribe selected",
   "cancel": "Cancel",
@@ -98,7 +98,7 @@
   "tooltip_vad_filter": "Enables stricter post-filtering for low-energy fragments. Base loudness-based speech interval detection is always applied.",
   "tooltip_include_timestamps": "Adds time markers to text segments in the output .txt file.",
   "tooltip_transcribe_mix_track": "Runs an additional transcription pass on mix.ogg and saves mix_transcript.txt. This increases processing time.",
-  "tooltip_language": "Speech language for recognition. Auto mode detects language once per session.",
+  "tooltip_language": "Default language for older recordings without a saved language and the initial value for new recordings. Auto detects the language.",
   "tooltip_beam": "Search quality parameter. Higher beam can improve quality but slows processing.",
   "label_beam": "Beam:",
   "label_compute": "Compute:",
@@ -230,5 +230,8 @@
   "copy_log_selection": "Copy selection",
   "select_all": "Select all",
   "monitor_pause": "Pause idle monitoring",
-  "monitor_resume": "Resume idle monitoring"
+  "monitor_resume": "Resume idle monitoring",
+  "col_language": "Lan",
+  "tooltip_recording_language": "Speech language for this recording: ru, en or auto. You can also enter another language code.",
+  "group_server": "Expose server on network"
 }

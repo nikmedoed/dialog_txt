@@ -52,6 +52,7 @@ def _default_settings() -> dict:
         "whisper_model": DEFAULT_MODEL,
         "whisper_device": DEFAULT_DEVICE,
         "whisper_language": DEFAULT_LANGUAGE,
+        "recording_language": DEFAULT_LANGUAGE,
         "whisper_beam_size": DEFAULT_BEAM_SIZE,
         "whisper_vad_filter": DEFAULT_VAD_FILTER,
         "whisper_compute_type": DEFAULT_COMPUTE_TYPE,
@@ -128,6 +129,7 @@ def _sanitize_settings(raw: dict | None) -> dict:
         "whisper_model": model,
         "whisper_device": device,
         "whisper_language": language,
+        "recording_language": " ".join(str(payload.get("recording_language", language)).split()) or language,
         "whisper_beam_size": _normalize_int(
             payload.get("whisper_beam_size", DEFAULT_BEAM_SIZE),
             DEFAULT_BEAM_SIZE,

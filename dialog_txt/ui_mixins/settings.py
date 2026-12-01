@@ -277,6 +277,7 @@ class SettingsMixin:
             "whisper_model": options.model_name,
             "whisper_device": options.device,
             "whisper_language": options.language,
+            "recording_language": self.pending_language_var.get().strip() or "auto",
             "whisper_beam_size": options.beam_size,
             "whisper_vad_filter": options.vad_filter,
             "whisper_compute_type": options.compute_type,
