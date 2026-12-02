@@ -303,16 +303,16 @@ def build_ui(app) -> None:
     network_row = app.server_box
     app.transcription_mode_label = ttk.Label(network_row, text=app._tr("label_transcription_mode"))
     app.transcription_mode_label.grid(row=0, column=0, sticky=tk.W)
-    app.transcription_mode_combo = ttk.Combobox(network_row, state="readonly", width=7, values=["local", "network"], textvariable=app.transcription_mode_var)
+    app.transcription_mode_combo = ttk.Combobox(network_row, state="readonly", width=8, values=["local", "network"], textvariable=app.transcription_mode_var)
     app.transcription_mode_combo.grid(row=0, column=1, sticky=tk.W, padx=(3, 8))
     def resize_mode_combo(*_args):
-        app.transcription_mode_combo.configure(width=max(5, len(app.transcription_mode_var.get())))
+        app.transcription_mode_combo.configure(width=max(6, len(app.transcription_mode_var.get())))
     app.transcription_mode_var.trace_add("write", resize_mode_combo)
     resize_mode_combo()
     app.network_url_label = ttk.Label(network_row, text=app._tr("label_network_url"))
     app.network_url_label.grid(row=0, column=2, sticky=tk.W)
     app.network_url_entry = ttk.Entry(
-        network_row, width=11, textvariable=app.network_whisper_address_var
+        network_row, width=14, textvariable=app.network_whisper_address_var
     )
     app.network_url_entry.grid(row=0, column=3, sticky=tk.EW, padx=(3, 8))
     app.network_url_entry.bind("<<Paste>>", app._paste_network_whisper_url)
