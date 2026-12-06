@@ -1,4 +1,7 @@
 {
+  "auto_select_model": "Model by recording language",
+  "tooltip_auto_select_model": "English: Qwen3-ASR. Russian: GigaAM v4. Clear to choose a model manually.",
+  "transcriber_status_detecting_language": "Detecting recording language…",
   "msg_missing_local_asr": "Commands missing from PATH: {error}. Install local-asr with uv tool and add FFmpeg to PATH. See README for setup.",
   "server_button": "Expose",
   "server_stop": "Stop",

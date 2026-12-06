@@ -16,9 +16,11 @@ from ..models import TranscriptionCancelled, TranscriptionOptions
 from ..storage import discover_sessions, resolve_track_paths, transcript_path, mark_transcription_batch, read_session_language
 from ..transcription_backends import (
     LOCAL_ASR_MODELS,
+    TRANSCRIPTION_LIBRARY_AUTO,
+    TRANSCRIPTION_LIBRARY_FASTER,
     TRANSCRIPTION_LIBRARY_LOCAL_ASR,
+    automatic_model_options,
     is_transcription_library_installed,
-    normalize_transcription_library,
 )
 from ..network_whisper import transcribe_over_network
 
@@ -170,23 +172,28 @@ class TranscriptionMixin:
         if mic_path is None or desktop_path is None:
             self._log_event(self._tr("log_queue_skip_session_missing_tracks", session=session_dir.name), error=True)
             return "skip"
-        library = normalize_transcription_library(self.transcription_library_var.get())
+        options = self._current_transcription_options()
+        if self.auto_select_model_var.get():
+            language = read_session_language(session_dir, "auto")
+            options = automatic_model_options(replace(options, device="auto", compute_type="auto"), language)
+        elif options.transcription_library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+            _, language = LOCAL_ASR_MODELS[options.model_name]
+            options = replace(options, language=language)
+        else:
+            options = replace(options, language=read_session_language(session_dir, options.language))
+
+        library = options.transcription_library
+        dependency = TRANSCRIPTION_LIBRARY_FASTER if library == TRANSCRIPTION_LIBRARY_AUTO else library
         # Importing ctranslate2/faster-whisper can take tens of seconds. Only use
         # the interactive installer path when the package is actually absent;
         # full imports and model initialization happen in _transcribe_worker.
-        if self.transcription_mode_var.get() != "network" and not is_transcription_library_installed(library):
-            if not self._ensure_transcription_library_ready(interactive=True):
+        if self.transcription_mode_var.get() != "network" and not is_transcription_library_installed(dependency):
+            if not self._ensure_transcription_library_ready(interactive=True, library=dependency):
                 return "pause"
 
         self.cancel_transcription_event.clear()
         self._set_progress(0)
         self.last_progress_log_bucket = -1
-        options = self._current_transcription_options()
-        if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
-            _, language = LOCAL_ASR_MODELS[options.model_name]
-        else:
-            language = read_session_language(session_dir, options.language)
-        options = replace(options, language=language)
         self._set_transcription_ui_state(is_running=True)
         self._set_status(self._tr("status_transcription_active", session=session_dir.name))
         self._log_event(

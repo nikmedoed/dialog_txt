@@ -87,7 +87,14 @@ These rules do not paraphrase speakers or invent missing semantic content.
 
 ### Qwen3-ASR and GigaAM
 
-Choose `local-asr` under **Library**, then select **Qwen3-ASR 1.7B (en)**,
+**Model by recording language** is enabled by default. English recordings use
+Qwen3-ASR 1.7B and Russian recordings use GigaAM v4 RNNT. For recordings marked
+`auto` or saved without a language, Faster-Whisper Tiny detects it on the
+transcription machine. Other detected or specified languages use Faster-Whisper Turbo.
+For automatic language detection in network mode, update both the client and server.
+
+To choose manually, clear **Model by recording language**, choose `local-asr`
+under **Library**, then select **Qwen3-ASR 1.7B (en)**,
 **GigaAM Multilingual v2 RNNT (ru)**, or **GigaAM v4 RNNT (ru)**. The model
 selection sets the recognition language. The engine uses its own long-audio
 segmentation. Dialog to TXT keeps per-track transcripts, speaker labels and
@@ -334,6 +341,13 @@ HTTP-порт в интернет; вне доверенной локально�
 
 ### Qwen3-ASR и GigaAM
 
+По умолчанию включена «Модель по языку записи». Для `en` приложение выбирает
+Qwen3-ASR 1.7B, для `ru` — GigaAM v4 RNNT. Если язык записи `auto` или не
+задан, Faster-Whisper Tiny определяет его по звуку на компьютере, который
+выполняет распознавание. Для остальных языков используется Faster-Whisper Turbo.
+Для определения языка в сетевом режиме обновите клиент и сервер.
+
+Для ручного выбора снимите галочку «Модель по языку записи».
 В поле «Библиотека» выберите `local-asr`, затем модель
 **Qwen3-ASR 1.7B (en)**, **GigaAM Multilingual v2 RNNT (ru)** или
 **GigaAM v4 RNNT (ru)**. Язык задаётся выбором модели.

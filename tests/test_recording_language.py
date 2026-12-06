@@ -44,6 +44,7 @@ class RecordingLanguageTests(unittest.TestCase):
             app.recorder = None
             app._is_transcription_running.return_value = False
             app.transcription_library_var = Mock(get=Mock(return_value="faster-whisper"))
+            app.auto_select_model_var = Mock(get=Mock(return_value=False))
             app.transcription_mode_var = Mock(get=Mock(return_value="network"))
             app.cancel_transcription_event = Mock()
             app.progress = Mock()
@@ -60,6 +61,26 @@ class RecordingLanguageTests(unittest.TestCase):
                 self.assertEqual(result, "started")
                 self.assertEqual(thread.call_args.kwargs["args"][1].language, language)
             self.assertEqual(options.language, "ru")
+
+            app.auto_select_model_var.get.return_value = True
+            expected = (
+                ("en", "local-asr", "Qwen3-ASR 1.7B (en)"),
+                ("ru", "local-asr", "GigaAM v4 RNNT (ru)"),
+                ("auto", "auto", "auto"),
+                ("fr", "faster-whisper", "turbo"),
+            )
+            for language, library, model in (*expected, (None, "auto", "auto")):
+                with self.subTest(language=language):
+                    session = root / (language or "legacy")
+                    session.mkdir(exist_ok=True)
+                    if language:
+                        write_session_language(session, language)
+                    with patch("dialog_txt.ui_mixins.transcription.resolve_track_paths", return_value=(session / "a", session / "b")), patch("dialog_txt.ui_mixins.transcription.threading.Thread") as thread:
+                        result = TranscriptionMixin._start_transcription(app, session)
+                    self.assertEqual(result, "started")
+                    dispatched = thread.call_args.kwargs["args"][1]
+                    self.assertEqual((dispatched.language, dispatched.transcription_library, dispatched.model_name),
+                                     (language or "auto", library, model))
 
 
 if __name__ == "__main__":

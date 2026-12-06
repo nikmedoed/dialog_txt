@@ -221,6 +221,7 @@ def build_ui(app) -> None:
     app.other_label_entry.grid(row=0, column=4, sticky=tk.EW)
 
     backend_row = ttk.Frame(app.transcribe_box)
+    app.backend_row = backend_row
     backend_row.grid(row=1, column=0, columnspan=5, sticky=tk.W, pady=(4, 0))
     app.library_label = ttk.Label(backend_row, text=app._tr("label_library"))
     app.library_label.grid(row=0, column=0, sticky=tk.W)
@@ -285,7 +286,7 @@ def build_ui(app) -> None:
     )
     app.transcribe_mix_track_check.grid(row=0, column=2, sticky=tk.W, padx=(0, 8))
     app.beam_label = ttk.Label(options_row, text=app._tr("label_beam"))
-    app.beam_label.grid(row=0, column=3, sticky=tk.W)
+    app.beam_label.grid(row=0, column=4, sticky=tk.W)
     app.beam_spinbox = ttk.Spinbox(
         options_row,
         from_=1,
@@ -293,7 +294,15 @@ def build_ui(app) -> None:
         width=4,
         textvariable=app.beam_size_var,
     )
-    app.beam_spinbox.grid(row=0, column=4, sticky=tk.W)
+    app.beam_spinbox.grid(row=0, column=5, sticky=tk.W)
+    app.auto_select_model_check = ttk.Checkbutton(
+        options_row,
+        text=app._tr("auto_select_model"),
+        variable=app.auto_select_model_var,
+        command=app._sync_transcription_settings_ui,
+    )
+    app.auto_select_model_check.grid(row=0, column=3, sticky=tk.W, padx=(0, 8))
+    HoverTooltip(app.auto_select_model_check, lambda: app._tr("tooltip_auto_select_model"))
 
     server_progress_row = ttk.Frame(top)
     server_progress_row.pack(fill=tk.X, pady=(6, 0))
@@ -490,6 +499,7 @@ def apply_localization(app, refresh_data: bool = False) -> None:
     app.include_timestamps_check.configure(text=app._tr("include_timestamps"))
     app.transcribe_mix_track_check.configure(text=app._tr("transcribe_mix_track"))
     app.library_label.configure(text=app._tr("label_library"))
+    app.auto_select_model_check.configure(text=app._tr("auto_select_model"))
     app.device_label.configure(text=app._tr("label_device"))
     app.model_label.configure(text=app._tr("label_model"))
     app.beam_label.configure(text=app._tr("label_beam"))
@@ -561,6 +571,7 @@ def set_transcription_ui_state(app, is_running: bool) -> None:
     app.self_label_entry.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.other_label_entry.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.auto_transcribe_check.configure(state=tk.DISABLED if is_running else tk.NORMAL)
+    app.auto_select_model_check.configure(state=tk.DISABLED if is_running else tk.NORMAL)
     app.library_combo.configure(state=tk.DISABLED if is_running else "readonly")
     app.device_combo.configure(state=tk.DISABLED if is_running else "readonly")
     app.model_combo.configure(state=tk.DISABLED if is_running else "readonly")

@@ -3,9 +3,12 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import shutil
+from dataclasses import replace
 from functools import lru_cache
 
+from .models import TranscriptionOptions
 
+TRANSCRIPTION_LIBRARY_AUTO = "auto"
 TRANSCRIPTION_LIBRARY_FASTER = "faster-whisper"
 TRANSCRIPTION_LIBRARY_WHISPER = "whisper"
 TRANSCRIPTION_LIBRARY_LOCAL_ASR = "local-asr"
@@ -15,6 +18,11 @@ LOCAL_ASR_MODELS = {
     "Qwen3-ASR 1.7B (en)": ("qwen", "en"),
     "GigaAM Multilingual v2 RNNT (ru)": ("multilingual", "ru"),
     "GigaAM v4 RNNT (ru)": ("v4", "ru"),
+}
+
+_AUTO_MODELS_BY_LANGUAGE = {
+    "en": "Qwen3-ASR 1.7B (en)",
+    "ru": "GigaAM v4 RNNT (ru)",
 }
 
 ALLOWED_TRANSCRIPTION_LIBRARIES = (
@@ -70,6 +78,18 @@ DEFAULT_MODEL_BY_LIBRARY: dict[str, str] = {
 
 ALLOWED_DEVICES = ("auto", "cpu", "gpu")
 DEFAULT_DEVICE = "auto"
+
+
+def automatic_model_options(options: TranscriptionOptions, language: str) -> TranscriptionOptions:
+    language = language.strip().lower()
+    if language in ("", "auto", "авто"):
+        return replace(options, transcription_library=TRANSCRIPTION_LIBRARY_AUTO, model_name="auto", language="auto")
+    model = _AUTO_MODELS_BY_LANGUAGE.get(language)
+    if model:
+        return replace(options, transcription_library=TRANSCRIPTION_LIBRARY_LOCAL_ASR, model_name=model, language=language)
+    return replace(options, transcription_library=TRANSCRIPTION_LIBRARY_FASTER,
+                   model_name=DEFAULT_MODEL_BY_LIBRARY[TRANSCRIPTION_LIBRARY_FASTER], language=language)
+
 
 _LIBRARY_PIP_PACKAGES: dict[str, str] = {
     TRANSCRIPTION_LIBRARY_FASTER: "faster-whisper",

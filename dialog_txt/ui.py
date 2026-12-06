@@ -103,6 +103,7 @@ class App(
             value=self.app_settings["auto_transcribe_after_record"]
         )
         self.self_label_var = tk.StringVar(value=self.app_settings["speaker_self"])
+        self.auto_select_model_var = tk.BooleanVar(value=self.app_settings["auto_select_model"])
         self.other_label_var = tk.StringVar(value=self.app_settings["speaker_other"])
         self.transcription_library_var = tk.StringVar(
             value=self.app_settings["transcription_library"]
@@ -127,6 +128,7 @@ class App(
         self._log_event(self._tr("log_app_author", url="https://nikmedoed.com/"))
         self._initialize_transcription_settings_ui()
         self.auto_transcribe_var.trace_add("write", self._schedule_settings_save)
+        self.auto_select_model_var.trace_add("write", self._schedule_settings_save)
         self.self_label_var.trace_add("write", self._schedule_settings_save)
         self.other_label_var.trace_add("write", self._schedule_settings_save)
         self.transcription_library_var.trace_add("write", self._schedule_settings_save)

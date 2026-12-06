@@ -54,9 +54,11 @@ from .models import TranscriptSegment, TranscriptionCancelled, TranscriptionOpti
 from .storage import debug_transcript_path, resolve_track_paths, transcript_path
 from .transcription_backends import (
     LOCAL_ASR_MODELS,
+    TRANSCRIPTION_LIBRARY_AUTO,
     TRANSCRIPTION_LIBRARY_FASTER,
     TRANSCRIPTION_LIBRARY_LOCAL_ASR,
     TRANSCRIPTION_LIBRARY_WHISPER,
+    automatic_model_options,
     normalize_transcription_library,
 )
 from .utils import format_seconds, normalize_text, to_mono
@@ -454,16 +456,16 @@ class WhisperTranscriber:
         runtime_device: str,
         options: TranscriptionOptions,
         session_dir: Path,
-        fallback_ui_language: str,
+        fallback_ui_language: str | None,
+        probe_source: Path | None = None,
     ) -> str | None:
         requested = self._requested_language(options.language)
         if requested:
             return requested
 
-        fallback_lang = str(fallback_ui_language or "ru").strip() or "ru"
-        mix_path = session_dir / MIX_FILE_NAME
-        probe_source = mix_path if mix_path.exists() else None
-        if probe_source is None:
+        fallback_lang = (fallback_ui_language.strip() or "ru") if fallback_ui_language is not None else None
+        probe_source = probe_source if probe_source is not None else session_dir / MIX_FILE_NAME
+        if not probe_source.is_file():
             return fallback_lang
 
         with sf.SoundFile(str(probe_source), mode="r") as audio_file:
@@ -859,6 +861,10 @@ class WhisperTranscriber:
         mic_path, desktop_path = resolve_track_paths(session_dir)
         if mic_path is None or desktop_path is None:
             raise FileNotFoundError(tr(ui_language, "transcriber_err_missing_tracks"))
+        if options.transcription_library == TRANSCRIPTION_LIBRARY_AUTO:
+            options = self._resolve_automatic_model(
+                options, session_dir, desktop_path, mic_path, progress_cb, cancel_event, ui_language,
+            )
         if normalize_transcription_library(options.transcription_library) == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
             return self._transcribe_local_asr_session(
                 session_dir, mic_path, desktop_path, options, progress_cb, cancel_event, ui_language,
@@ -1070,6 +1076,39 @@ class WhisperTranscriber:
             runtime={"library": library, "device": runtime_device,
                      "compute_type": _runtime_compute, "language": session_language},
         )
+
+    def _resolve_automatic_model(
+        self,
+        options: TranscriptionOptions,
+        session_dir: Path,
+        desktop_path: Path,
+        mic_path: Path,
+        progress_cb: Callable[[str, float], None],
+        cancel_event: threading.Event,
+        ui_language: str,
+    ) -> TranscriptionOptions:
+        language = self._requested_language(options.language)
+        if language:
+            return automatic_model_options(options, language)
+
+        if cancel_event.is_set():
+            raise TranscriptionCancelled()
+        detector_options = replace(options, transcription_library=TRANSCRIPTION_LIBRARY_FASTER,
+                                   language="auto", model_name="tiny", device="cpu", compute_type="int8")
+        detector, runtime_device, _ = self._load_faster_model(detector_options, progress_cb, ui_language)
+        progress_cb(tr(ui_language, "transcriber_status_detecting_language"), 4.0)
+        for source in (session_dir / MIX_FILE_NAME, desktop_path, mic_path):
+            if cancel_event.is_set():
+                raise TranscriptionCancelled()
+            language = self._resolve_session_language(
+                detector, TRANSCRIPTION_LIBRARY_FASTER, runtime_device,
+                detector_options, session_dir, fallback_ui_language=None, probe_source=source,
+            )
+            if language:
+                break
+        resolved = automatic_model_options(options, language or ui_language or "ru")
+        logging.getLogger(__name__).info("Recording language %s selected %s", resolved.language, resolved.model_name)
+        return resolved
 
     def _transcribe_local_asr_session(
         self,

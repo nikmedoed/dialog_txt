@@ -46,10 +46,15 @@ class SettingsMixin:
 
     def _refresh_model_choices_for_library(self, library: str) -> tuple[str, ...]:
         models = transcription_models_for_library(library)
+        wide_model_names = library == TRANSCRIPTION_LIBRARY_LOCAL_ASR
         self.model_combo.configure(
             values=list(models),
-            width=30 if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR else 14,
+            width=30 if wide_model_names else 14,
         )
+        for column, widget in enumerate(
+            (self.device_label, self.device_combo, self.compute_label, self.compute_type_combo)
+        ):
+            widget.grid_configure(row=int(wide_model_names), column=column if wide_model_names else column + 4)
         model_name = self.model_var.get().strip()
         if model_name not in models:
             model_name = default_model_for_library(library, models)
@@ -60,12 +65,20 @@ class SettingsMixin:
         library = normalize_transcription_library(self.transcription_library_var.get())
         if self.transcription_thread and self.transcription_thread.is_alive():
             return
+        if self.auto_select_model_var.get():
+            self.backend_row.grid_remove()
+            self.beam_label.grid_remove()
+            self.beam_spinbox.grid_remove()
+        else:
+            self.backend_row.grid()
+            self.beam_label.grid()
+            self.beam_spinbox.grid()
         compute_state = "readonly" if library == TRANSCRIPTION_LIBRARY_FASTER else tk.DISABLED
         self.compute_type_combo.configure(state=compute_state)
         self.beam_spinbox.configure(state=tk.DISABLED if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR else tk.NORMAL)
 
-    def _ensure_transcription_library_ready(self, interactive: bool) -> bool:
-        library = normalize_transcription_library(self.transcription_library_var.get())
+    def _ensure_transcription_library_ready(self, interactive: bool, library: str | None = None) -> bool:
+        library = normalize_transcription_library(library or self.transcription_library_var.get())
         refresh_transcription_backend_caches()
         is_available, error = check_transcription_library_available(library)
         if is_available:
@@ -282,6 +295,7 @@ class SettingsMixin:
             "speaker_self": self_label,
             "speaker_other": other_label,
             "auto_transcribe_after_record": bool(self.auto_transcribe_var.get()),
+            "auto_select_model": bool(self.auto_select_model_var.get()),
             "transcription_library": options.transcription_library,
             "whisper_model": options.model_name,
             "whisper_device": options.device,
