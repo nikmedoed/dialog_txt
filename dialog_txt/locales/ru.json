@@ -1,4 +1,5 @@
 {
+  "msg_missing_local_asr": "Команды не найдены в PATH: {error}. Установите local-asr через uv tool и добавьте FFmpeg в PATH. Инструкции есть в README.",
   "server_button": "Расшарить",
   "server_stop": "Остановить",
   "server_stopped": "Сервер остановлен",

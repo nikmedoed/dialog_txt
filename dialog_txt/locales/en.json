@@ -1,4 +1,5 @@
 {
+  "msg_missing_local_asr": "Commands missing from PATH: {error}. Install local-asr with uv tool and add FFmpeg to PATH. See README for setup.",
   "server_button": "Expose",
   "server_stop": "Stop",
   "server_stopped": "Server stopped",

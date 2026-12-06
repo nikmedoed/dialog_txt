@@ -49,10 +49,13 @@ from .config import (
     WORD_PAUSE_SPLIT_GAP,
 )
 from .localization import tr
+from .local_asr_backend import recognize_track
 from .models import TranscriptSegment, TranscriptionCancelled, TranscriptionOptions
 from .storage import debug_transcript_path, resolve_track_paths, transcript_path
 from .transcription_backends import (
+    LOCAL_ASR_MODELS,
     TRANSCRIPTION_LIBRARY_FASTER,
+    TRANSCRIPTION_LIBRARY_LOCAL_ASR,
     TRANSCRIPTION_LIBRARY_WHISPER,
     normalize_transcription_library,
 )
@@ -856,6 +859,10 @@ class WhisperTranscriber:
         mic_path, desktop_path = resolve_track_paths(session_dir)
         if mic_path is None or desktop_path is None:
             raise FileNotFoundError(tr(ui_language, "transcriber_err_missing_tracks"))
+        if normalize_transcription_library(options.transcription_library) == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+            return self._transcribe_local_asr_session(
+                session_dir, mic_path, desktop_path, options, progress_cb, cancel_event, ui_language,
+            )
         self_label = options.speaker_self
         other_label = options.speaker_other
         strict_filter = bool(options.vad_filter)
@@ -1058,6 +1065,79 @@ class WhisperTranscriber:
                 [seg for seg in accepted_segments if seg.speaker == speaker]
             ))
 
+        return self._write_session_results(
+            session_dir, options, tracks, mix_segments, merged, progress_cb, ui_language,
+            runtime={"library": library, "device": runtime_device,
+                     "compute_type": _runtime_compute, "language": session_language},
+        )
+
+    def _transcribe_local_asr_session(
+        self,
+        session_dir: Path,
+        mic_path: Path,
+        desktop_path: Path,
+        options: TranscriptionOptions,
+        progress_cb: Callable[[str, float], None],
+        cancel_event: threading.Event,
+        ui_language: str,
+    ) -> Path:
+        try:
+            model, language = LOCAL_ASR_MODELS[options.model_name]
+        except KeyError as exc:
+            raise ValueError(f"Unknown local-asr model: {options.model_name}") from exc
+
+        tracks = []
+        for index, (key, audio_path, speaker) in enumerate((
+            ("desktop", desktop_path, options.speaker_other),
+            ("mic", mic_path, options.speaker_self),
+        )):
+            if cancel_event.is_set():
+                raise TranscriptionCancelled()
+            progress_cb(tr(ui_language, "transcriber_status_track", speaker=speaker), 5.0 + index * 30.0)
+            with sf.SoundFile(str(audio_path), mode="r") as audio_file:
+                activity = self._detect_speech_ranges(audio_file=audio_file, strict_filter=options.vad_filter)
+            segments, runtime_device = recognize_track(audio_path, model, options.device, speaker, cancel_event)
+            resolved = self._finalize_segments(segments)
+            tracks.append({
+                "key": key, "audio_path": audio_path, "speaker": speaker,
+                "activity_ranges": activity, "recognized_segments": segments,
+                "resolved_segments": resolved,
+            })
+            self._write_transcript_output(
+                debug_transcript_path(session_dir, key), segments=resolved,
+                include_timestamps=options.include_timestamps, include_speakers=False,
+            )
+
+        resolved_segments = [seg for track in tracks for seg in track["recognized_segments"]]
+        mix_segments = []
+        mix_path = session_dir / MIX_FILE_NAME
+        if options.transcribe_mix_track and mix_path.is_file():
+            progress_cb(tr(ui_language, "transcriber_status_track", speaker=mix_path.stem), 65.0)
+            mix_segments, runtime_device = recognize_track(mix_path, model, options.device, "", cancel_event)
+            if mix_segments:
+                resolved_segments = self._assign_mix_speakers(mix_segments, tracks)
+        if cancel_event.is_set():
+            raise TranscriptionCancelled()
+        merged = self._finalize_segments(self._remove_cross_track_echoes(
+            resolved_segments, preferred_speaker=options.speaker_other,
+        ))
+        return self._write_session_results(
+            session_dir, options, tracks, mix_segments, merged, progress_cb, ui_language,
+            runtime={"library": TRANSCRIPTION_LIBRARY_LOCAL_ASR, "device": runtime_device,
+                     "compute_type": None, "language": language},
+        )
+
+    def _write_session_results(
+        self,
+        session_dir: Path,
+        options: TranscriptionOptions,
+        tracks: list[dict],
+        mix_segments: list[TranscriptSegment],
+        merged: list[TranscriptSegment],
+        progress_cb: Callable[[str, float], None],
+        ui_language: str,
+        runtime: dict,
+    ) -> Path:
         out_path = transcript_path(session_dir)
         self._write_transcript_output(
             out_path,
@@ -1074,8 +1154,7 @@ class WhisperTranscriber:
         (session_dir / "transcription_debug.json").write_text(json.dumps({
             "pipeline_version": 3,
             "options": asdict(options),
-            "runtime": {"library": library, "device": runtime_device,
-                        "compute_type": _runtime_compute, "language": session_language},
+            "runtime": runtime,
             "tracks": [{"key": track["key"], "speaker": track["speaker"],
                         "activity_ranges": track["activity_ranges"],
                         "segments": [asdict(seg) for seg in track["recognized_segments"]]}

@@ -20,6 +20,7 @@ from ..transcription_backends import (
     DEFAULT_DEVICE,
     DEFAULT_TRANSCRIPTION_LIBRARY,
     TRANSCRIPTION_LIBRARY_FASTER,
+    TRANSCRIPTION_LIBRARY_LOCAL_ASR,
     check_transcription_library_available,
     default_model_for_library,
     normalize_transcription_library,
@@ -45,7 +46,10 @@ class SettingsMixin:
 
     def _refresh_model_choices_for_library(self, library: str) -> tuple[str, ...]:
         models = transcription_models_for_library(library)
-        self.model_combo.configure(values=list(models))
+        self.model_combo.configure(
+            values=list(models),
+            width=30 if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR else 14,
+        )
         model_name = self.model_var.get().strip()
         if model_name not in models:
             model_name = default_model_for_library(library, models)
@@ -58,6 +62,7 @@ class SettingsMixin:
             return
         compute_state = "readonly" if library == TRANSCRIPTION_LIBRARY_FASTER else tk.DISABLED
         self.compute_type_combo.configure(state=compute_state)
+        self.beam_spinbox.configure(state=tk.DISABLED if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR else tk.NORMAL)
 
     def _ensure_transcription_library_ready(self, interactive: bool) -> bool:
         library = normalize_transcription_library(self.transcription_library_var.get())
@@ -70,6 +75,10 @@ class SettingsMixin:
             error=True,
         )
         if not interactive:
+            return False
+
+        if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+            messagebox.showerror(self._tr("title_missing_library"), self._tr("msg_missing_local_asr", error=error))
             return False
 
         package_name = transcription_library_pip_package(library)
@@ -191,7 +200,7 @@ class SettingsMixin:
             self._sync_transcription_settings_ui()
             return
 
-        if not self._ensure_transcription_library_ready(interactive=True):
+        if self.transcription_mode_var.get() != "network" and not self._ensure_transcription_library_ready(interactive=True):
             self.transcription_library_var.set(previous)
             self._refresh_model_choices_for_library(previous)
             self._sync_transcription_settings_ui()

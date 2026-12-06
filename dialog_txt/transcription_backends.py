@@ -2,15 +2,25 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import shutil
 from functools import lru_cache
 
 
 TRANSCRIPTION_LIBRARY_FASTER = "faster-whisper"
 TRANSCRIPTION_LIBRARY_WHISPER = "whisper"
+TRANSCRIPTION_LIBRARY_LOCAL_ASR = "local-asr"
+
+# Display name -> (CLI model ID, fixed language).
+LOCAL_ASR_MODELS = {
+    "Qwen3-ASR 1.7B (en)": ("qwen", "en"),
+    "GigaAM Multilingual v2 RNNT (ru)": ("multilingual", "ru"),
+    "GigaAM v4 RNNT (ru)": ("v4", "ru"),
+}
 
 ALLOWED_TRANSCRIPTION_LIBRARIES = (
     TRANSCRIPTION_LIBRARY_FASTER,
     TRANSCRIPTION_LIBRARY_WHISPER,
+    TRANSCRIPTION_LIBRARY_LOCAL_ASR,
 )
 DEFAULT_TRANSCRIPTION_LIBRARY = TRANSCRIPTION_LIBRARY_FASTER
 
@@ -55,6 +65,7 @@ OPENAI_WHISPER_MODELS = (
 DEFAULT_MODEL_BY_LIBRARY: dict[str, str] = {
     TRANSCRIPTION_LIBRARY_FASTER: "turbo",
     TRANSCRIPTION_LIBRARY_WHISPER: "turbo",
+    TRANSCRIPTION_LIBRARY_LOCAL_ASR: "GigaAM v4 RNNT (ru)",
 }
 
 ALLOWED_DEVICES = ("auto", "cpu", "gpu")
@@ -80,6 +91,8 @@ def transcription_library_pip_package(library: str) -> str:
 
 def transcription_models_for_library(library: str) -> tuple[str, ...]:
     normalized = normalize_transcription_library(library)
+    if normalized == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+        return tuple(LOCAL_ASR_MODELS)
     if normalized == TRANSCRIPTION_LIBRARY_WHISPER:
         discovered = _discover_openai_whisper_models()
         if discovered:
@@ -108,6 +121,9 @@ def default_model_for_library(
 @lru_cache(maxsize=len(ALLOWED_TRANSCRIPTION_LIBRARIES))
 def check_transcription_library_available(library: str) -> tuple[bool, str]:
     normalized = normalize_transcription_library(library)
+    if normalized == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+        missing = [name for name in ("local-asr", "ffmpeg") if not shutil.which(name)]
+        return not missing, ", ".join(missing)
     try:
         if normalized == TRANSCRIPTION_LIBRARY_FASTER:
             ctranslate2 = importlib.import_module("ctranslate2")
@@ -130,6 +146,8 @@ def check_transcription_library_available(library: str) -> tuple[bool, str]:
 def is_transcription_library_installed(library: str) -> bool:
     """Cheap package-presence check that does not import heavy ML runtimes."""
     normalized = normalize_transcription_library(library)
+    if normalized == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+        return check_transcription_library_available(normalized)[0]
     module_names = (
         ("ctranslate2", "faster_whisper")
         if normalized == TRANSCRIPTION_LIBRARY_FASTER

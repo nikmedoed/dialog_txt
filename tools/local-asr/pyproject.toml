@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-recording-asr"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["qwen-asr==0.0.6", "gigaam @ git+https://github.com/salute-developers/GigaAM.git@e9bbf2e773eedd217c6f0d3b89b9728c41332b7d", "torch", "torchaudio"]
+
+[project.scripts]
+local-asr = "local_asr:main"
+
+[tool.setuptools]
+py-modules = ["local_asr"]

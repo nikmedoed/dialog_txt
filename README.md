@@ -85,6 +85,34 @@ utterances at different times and changed negations/numbers are preserved.
 channel/mix words and final segments, and is included in network results.
 These rules do not paraphrase speakers or invent missing semantic content.
 
+### Qwen3-ASR and GigaAM
+
+Choose `local-asr` under **Library**, then select **Qwen3-ASR 1.7B (en)**,
+**GigaAM Multilingual v2 RNNT (ru)**, or **GigaAM v4 RNNT (ru)**. The model
+selection sets the recognition language. The engine uses its own long-audio
+segmentation. Dialog to TXT keeps per-track transcripts, speaker labels and
+optional timestamps. Mix transcription uses segment-level speaker attribution.
+
+Run setup on the transcription machine (the server in network mode). An
+existing `local-asr` installation can be reused. For a new Windows CUDA
+installation with Python 3.12 and FFmpeg on PATH, run from the repo root:
+
+```powershell
+uv tool install --python 3.12 --constraint .\tools\local-asr\constraints.txt --index https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match .\tools\local-asr
+uv tool update-shell
+```
+
+Once `local-asr` and `ffmpeg` are on PATH, start the app or restart the server
+from that environment. CPU-only installations can omit the CUDA index,
+constraints, and index strategy. To initialize the weight caches, transcribe
+a sample on the transcription machine. Use `--download` for the first Qwen run.
+
+```powershell
+local-asr qwen .\english.wav --download -o .\english.txt
+local-asr multilingual .\russian.wav -o .\russian-multilingual.txt
+local-asr v4 .\russian.wav -o .\russian-v4.txt
+```
+
 ### What it does
 
 - Records separate tracks:
@@ -92,7 +120,7 @@ These rules do not paraphrase speakers or invent missing semantic content.
   - `desktop.ogg` (system audio via loopback)
   - `mix.ogg` (ready-to-listen mixed track)
 - Stores each session in `recordings/<timestamp>/`
-- Transcribes both tracks with selectable backend: `faster-whisper` or `openai-whisper` (`whisper`)
+- Transcribes both tracks with `faster-whisper`, `openai-whisper` (`whisper`), or `local-asr`
 - Merges lines into `transcript.txt` with speaker attribution and optional timestamps
 
 Transcript example:
@@ -304,6 +332,20 @@ python whisper_server.py
 ответа; итоговые TXT сохраняются рядом с записью на ноутбуке. Не пробрасывайте этот
 HTTP-порт в интернет; вне доверенной локальной сети используйте VPN или HTTPS-прокси.
 
+### Qwen3-ASR и GigaAM
+
+В поле «Библиотека» выберите `local-asr`, затем модель
+**Qwen3-ASR 1.7B (en)**, **GigaAM Multilingual v2 RNNT (ru)** или
+**GigaAM v4 RNNT (ru)**. Язык задаётся выбором модели.
+Движок сам делит длинную запись на фрагменты. Приложение сохраняет расшифровки
+дорожек, подписи спикеров и опциональные таймкоды. Для микса спикер определяется
+на уровне сегмента.
+
+`local-asr` и `ffmpeg` должны быть в PATH компьютера, который выполняет
+распознавание. В режиме `network` это сервер. Готовую установку
+`local-asr` можно использовать сразу. Команды установки через `uv tool`
+и подготовки весов приведены [выше](#qwen3-asr-and-gigaam).
+
 ### Что делает
 
 - Пишет отдельно:
@@ -311,7 +353,7 @@ HTTP-порт в интернет; вне доверенной локально�
   - `desktop.ogg` (звук системы через loopback)
   - `mix.ogg` (готовый микс для быстрого прослушивания)
 - Сохраняет сессию в `recordings/<timestamp>/`
-- Транскрибирует обе дорожки с выбором backend: `faster-whisper` или `openai-whisper` (`whisper`)
+- Транскрибирует обе дорожки через `faster-whisper`, `openai-whisper` (`whisper`) или `local-asr`
 - Объединяет реплики в `transcript.txt` с подписью спикера и опциональными таймкодами
 
 Пример строки в транскрипте:

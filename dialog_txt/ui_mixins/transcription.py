@@ -15,6 +15,8 @@ from tkinter import messagebox, ttk
 from ..models import TranscriptionCancelled, TranscriptionOptions
 from ..storage import discover_sessions, resolve_track_paths, transcript_path, mark_transcription_batch, read_session_language
 from ..transcription_backends import (
+    LOCAL_ASR_MODELS,
+    TRANSCRIPTION_LIBRARY_LOCAL_ASR,
     is_transcription_library_installed,
     normalize_transcription_library,
 )
@@ -180,7 +182,11 @@ class TranscriptionMixin:
         self._set_progress(0)
         self.last_progress_log_bucket = -1
         options = self._current_transcription_options()
-        options = replace(options, language=read_session_language(session_dir, options.language))
+        if library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+            _, language = LOCAL_ASR_MODELS[options.model_name]
+        else:
+            language = read_session_language(session_dir, options.language)
+        options = replace(options, language=language)
         self._set_transcription_ui_state(is_running=True)
         self._set_status(self._tr("status_transcription_active", session=session_dir.name))
         self._log_event(
