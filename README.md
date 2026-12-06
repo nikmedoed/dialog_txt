@@ -6,6 +6,85 @@ Project codename/package: `dialog-txt`
 
 `Dialog to TXT` is a Python desktop app (Tkinter) for dual-track dialogue recording and Whisper transcription with speaker labels.
 
+## Network Whisper (home GPU)
+
+On the Windows GPU PC, click **Expose** in the main window to start the server.
+Its status and listening port appear in the status bar and event log. Click **Stop** to shut
+it down. Closing the app also stops a server started by that window. A server
+started separately keeps running.
+
+### Windows background launcher
+
+Run `server.cmd` (double-click or from any working directory) to start in the
+background using the project's `.venv`. Run `uv sync` once first.
+
+```bat
+server.cmd start
+server.cmd status
+server.cmd restart
+server.cmd stop
+server.cmd logs
+server.cmd install
+server.cmd uninstall
+```
+
+`install` creates Desktop and Start Menu shortcuts without administrator rights.
+`uninstall` removes these shortcuts, retaining the configuration and
+running server. Stop/restart interrupts active transcription. This is a background
+process, not a Windows service: it does not restart after crashes or run before
+sign-in. Jobs are held in memory and do not survive a restart.
+
+First start copies `server.example.json` to `server.json`. Edit host, port or
+upload limit there, then restart. Logs and process state live in `.server/`;
+`server.log` rotates at 10 MiB with three backups. `stdout.log` and `stderr.log`
+capture startup/library diagnostics and are replaced on each start. `logs` follows
+the main log until Ctrl+C. Keep the project folder in place after installing
+shortcuts. An already running manually launched server must be stopped in its
+original console before using this launcher.
+
+The optional network mode keeps recording and the resulting text on the laptop while
+running Whisper on another computer in the same LAN. Existing local transcription is
+still the default.
+
+On the GPU computer, install/run the app as usual and start the server:
+
+```bat
+python whisper_server.py
+```
+
+Allow inbound TCP port `8890` in Windows Firewall only for the **Private** network
+profile. On the laptop set `Mode` to `network`, enter
+the server's computer name or IP address. For a plain address, the app defaults
+to HTTP on port 8890. Model, GPU, language, VAD and other
+transcription options are taken from the laptop UI and executed by the server.
+
+Health check: `http://HOME-PC-IP:8890/health`. Requests are processed one at a time
+to avoid GPU memory contention. Audio is held only in a temporary server directory
+and deleted after the response. Plain HTTP is intended for a trusted local network;
+use a VPN or HTTPS reverse proxy if traffic crosses an untrusted network. Do not
+forward port 8890 from the router to the internet.
+
+The server writes diagnostics to `whisper_server.log` (override with
+`--log-file PATH`), including decoding-loop retries and job error tracebacks.
+Baseline recognition disables previous-text conditioning. Sustained exact phrase
+loops are retried once without a text prompt; remaining loops and silent segments
+are rejected. Ordinary brief repetitions are preserved.
+Track baselines use 30-second windows with overlap; the mix uses continuous
+60-second windows to preserve acoustic dialogue context. Retries use a larger
+beam and deterministic decoding and are limited to one attempt per window.
+
+When mix transcription is enabled and `mix.ogg` exists, its recognized words form
+the final transcript, including an empty result when no speech is recognized.
+Speaker attribution uses individual word timestamps, independent channel words
+and physical track activity. Unsupported mix segments are discarded, with timing
+tolerance for word alignment. Per-track transcript files retain
+their independent recognition instead of being overwritten by the mixed text.
+Deduplication requires temporal overlap and ordered word agreement; repeated
+utterances at different times and changed negations/numbers are preserved.
+`transcription_debug.json` stores options, runtime, per-track activity, timed
+channel/mix words and final segments, and is included in network results.
+These rules do not paraphrase speakers or invent missing semantic content.
+
 ### What it does
 
 - Records separate tracks:
@@ -87,6 +166,36 @@ pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 4. If auto-transcription is enabled, it starts automatically.
 5. Otherwise select a session and click `Transcribe selected recording`.
 
+### Forgotten recordings and trimming
+
+On Windows, locking the current session or putting the computer to sleep stops
+audio capture immediately. The app finalizes the recording through its UI event
+loop (after resume if Windows has already suspended it). It does not resume the
+recording or automatically transcribe it after these events. Start a new recording
+for the next meeting. Notification registration failures appear in the event log.
+
+Select one completed recording and click **Trim end…**. Click the overview or
+zoomed waveform to move the listening cursor, then click **End here** to set the
+cut. The Play/Pause button and **Space** toggle playback regardless of which
+control was used last; buttons do not take keyboard focus. Use the ±1/5/30-second
+buttons, **Left/Right** (1 second), **Shift+Left/Right** (5 seconds), or
+**Ctrl+Left/Right** (30 seconds) to move the cursor. Seeking while playing continues
+playback from the new position. A preview plays five seconds before and after the
+cut. Moving the cursor does not change the cut until you click **End here**.
+Alternatively, enter the duration to retain
+(`HH:MM:SS.mmm`, `MM:SS`, or seconds), or the meeting's end time (`HH:MM[:SS]`).
+For recordings crossing midnight the clock is resolved to the next day; for
+ambiguous times in recordings longer than a day, include `YYYY-MM-DD HH:MM:SS`.
+
+**Trim all tracks** keeps everything from the start up to the selected point in
+each existing audio track. Ogg/Vorbis is decoded and re-encoded, so trimming is
+not a lossless compressed-file edit. Original audio, metadata, and transcripts
+are retained in the session's `_trim_backups/` folder. Old transcripts are removed
+from the active session so you can transcribe the trimmed recording again.
+**Undo last trim** restores the previous files exactly, including the transcript;
+successive trims can be undone in reverse order. Backups consume additional disk
+space. Trimming is available when recording and the transcription queue are idle.
+
 ### Settings
 
 File: `app_settings.json` (project root by default)
@@ -96,6 +205,7 @@ Main options:
 - `last_microphone`
 - `speaker_self`, `speaker_other`
 - `auto_transcribe_after_record`
+- `recordings_directory` (optional custom recordings folder, including a local OneDrive folder)
 - `transcription_library` (`faster-whisper` by default, or `whisper`)
 - `whisper_model`:
   - model lists are backend-specific and are replaced when the transcription
@@ -158,6 +268,41 @@ uv pip install --python .\.venv\Scripts\python.exe --index-url https://download.
 ## Русский
 
 `Dialog to TXT` — desktop-приложение на Python (Tkinter) для записи диалога в 2 дорожки и получения текстовой расшифровки через Whisper с разметкой спикеров.
+
+### Сетевой Whisper на домашней видеокарте
+
+На компьютере с GPU нажмите **Расшарить** в основном окне приложения.
+Статус и порт сервера появятся под журналом и в самом журнале. Для выключения нажмите
+**Остановить**. При закрытии приложения сервер, запущенный из этого окна,
+остановится. Сервер, запущенный отдельно, продолжит работать.
+
+В Windows теперь достаточно дважды нажать **server.cmd**: сервер запустится
+в фоне, консоль держать открытой не нужно. Сначала один раз выполните `uv sync`.
+`server.cmd install` добавляет ярлыки на рабочий стол и в меню «Пуск».
+Права администратора не нужны.
+
+Команды: `server.cmd status`, `server.cmd stop`, `server.cmd restart`,
+`server.cmd logs`. Настройки адреса, порта и лимита загрузки — в `server.json`
+(создаётся при первом запуске), журналы — в `.server/`. После изменения настроек
+нужен restart. Остановка прерывает текущую расшифровку. Это фоновый процесс:
+автоматического восстановления после падения и запуска до входа в Windows нет.
+`server.cmd uninstall` убирает ярлыки и автозапуск, сохраняя настройки;
+для остановки сервера отдельно выполните `server.cmd stop`.
+
+Локальная транскрибация остаётся режимом по умолчанию. Для обработки на другом
+компьютере домашней сети запустите в корне проекта:
+
+```bat
+python whisper_server.py
+```
+
+В брандмауэре Windows разрешите входящий TCP-порт 8890 только для частного профиля.
+На рабочем ноутбуке выберите режим `network`, укажите
+имя или IP домашнего компьютера. По умолчанию используется HTTP и порт 8890.
+Аудио временно передаётся
+домашнему компьютеру, обрабатывается по одному заданию на GPU и удаляется там после
+ответа; итоговые TXT сохраняются рядом с записью на ноутбуке. Не пробрасывайте этот
+HTTP-порт в интернет; вне доверенной локальной сети используйте VPN или HTTPS-прокси.
 
 ### Что делает
 
@@ -240,6 +385,37 @@ pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 4. Если включена авто-транскрибация, она стартует автоматически.
 5. Иначе выберите сессию и нажмите `Транскрибировать выбранную запись`.
 
+### Если забыли остановить запись
+
+В Windows блокировка текущего сеанса или уход компьютера в сон сразу останавливает
+захват звука. Приложение завершает сохранение через очередь событий интерфейса
+(после пробуждения, если Windows уже приостановила процесс). Запись сама не
+возобновляется, автоматическая расшифровка при такой остановке не запускается.
+Для следующей встречи начните новую запись. Ошибка подключения системных
+уведомлений отображается в журнале событий.
+
+Выберите одну завершённую запись и нажмите **Обрезать…**. Клик по пикам всей записи
+или увеличенного участка перемещает курсор прослушивания; **Конец здесь** ставит
+срез на курсор. Одна кнопка Пуск/Пауза и **Пробел** переключают воспроизведение
+независимо от последнего использованного элемента; кнопки не получают фокус.
+Кнопки ±1/5/30 секунд, **←/→** (1 секунда), **Shift+←/→** (5 секунд) и
+**Ctrl+←/→** (30 секунд) перемещают курсор. При перемотке во время прослушивания
+звук продолжается с новой позиции. Отдельная кнопка проигрывает пять секунд до
+и после среза. Перемещение курсора не меняет срез до нажатия **Конец здесь**.
+Либо укажите длительность, которую нужно
+оставить (`ЧЧ:ММ:СС.мс`, `ММ:СС` или секунды), либо время окончания встречи
+(`ЧЧ:ММ[:СС]`). Переход через полночь учитывается. Если запись длиннее суток и
+время неоднозначно, укажите дату: `ГГГГ-ММ-ДД ЧЧ:ММ:СС`.
+
+**Обрезать все дорожки** оставляет начало до выбранной точки во всех имеющихся
+аудиодорожках. Ogg/Vorbis декодируется и кодируется заново: это не обрезка сжатого
+файла без потерь. Оригинальные аудио, метаданные и расшифровки сохраняются внутри
+записи в `_trim_backups/`. Старый TXT убирается из активной записи, чтобы можно было
+расшифровать обрезанную запись заново. **Отменить последнюю обрезку** точно
+восстанавливает предыдущие файлы, включая TXT; несколько обрезок можно отменить
+в обратном порядке. Резервные копии занимают дополнительное место на диске.
+Редактор доступен, когда запись и очередь расшифровки не работают.
+
 ### Настройки
 
 Файл: `app_settings.json` (по умолчанию в корне проекта)
@@ -249,6 +425,7 @@ pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 - `last_microphone`
 - `speaker_self`, `speaker_other`
 - `auto_transcribe_after_record`
+- `recordings_directory` (необязательная отдельная папка записей, в том числе локальная папка OneDrive)
 - `transcription_library` (`faster-whisper` по умолчанию, либо `whisper`)
 - `whisper_model`:
   - списки зависят от выбранного backend и полностью заменяются при смене библиотеки;

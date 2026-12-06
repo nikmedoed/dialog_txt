@@ -7,15 +7,21 @@ import sys
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from ..settings import save_app_settings
 from ..storage import (
     discover_sessions,
+    latest_transcription_batch_sessions,
+    ensure_recordings_root,
     read_session_alias,
+    read_session_language,
+    write_session_language,
     read_session_metadata,
     resolve_track_paths,
+    recordings_root,
     session_title,
+    set_recordings_root,
     transcript_path,
     write_session_alias,
 )
@@ -23,6 +29,87 @@ from ..utils import format_seconds
 
 
 class RecordingsMixin:
+    def _schedule_transcript_buttons(self, *_args) -> None:
+        if self._transcript_buttons_after_id is None:
+            self._transcript_buttons_after_id = self.after_idle(self._update_transcript_buttons)
+
+    def _update_transcript_buttons(self) -> None:
+        self._transcript_buttons_after_id = None
+        tree = self.recordings_tree
+        rows = set(tree.get_children())
+        for row, button in list(self._transcript_buttons.items()):
+            if row not in rows or not transcript_path(Path(row)).is_file():
+                button.destroy()
+                del self._transcript_buttons[row]
+        for row in rows:
+            button = self._transcript_buttons.get(row)
+            bbox = tree.bbox(row, "download")
+            if not bbox or not transcript_path(Path(row)).is_file():
+                if button is not None:
+                    button.place_forget()
+                continue
+            if button is None:
+                from ..ui_layout import HoverTooltip
+                button = ttk.Button(tree, image=self._download_icon, style="Download.TButton",
+                                    cursor="hand2", takefocus=True,
+                                    command=lambda session=Path(row): self._save_transcript_to_downloads(session))
+                HoverTooltip(button, lambda: self._tr("tooltip_save_txt"))
+                self._transcript_buttons[row] = button
+            x, y, width, height = bbox
+            button.place(x=x + (width - 22) // 2, y=y + 1, width=22, height=height - 2)
+
+    def _save_transcript_to_downloads(self, session: Path) -> None:
+        from ..export import export_transcript
+        try:
+            target = export_transcript(session)
+        except OSError as exc:
+            text = self._tr("log_txt_save_error", error=exc)
+            self._log_event(text)
+            messagebox.showerror(self._tr("title_error"), text)
+            return
+        self._log_event(self._tr("log_txt_saved", name=target.name, path=target.parent))
+
+    def _trim_selected_recording(self) -> None:
+        if self.trim_window is not None:
+            self.trim_window.lift()
+            return
+        session = self._selected_session()
+        if session is None or self.recorder is not None or self._is_transcription_running() or self.transcription_queue:
+            return
+        from ..trim_ui import TrimWindow
+        self._stop_idle_level_monitor()
+        try:
+            self.trim_window = TrimWindow(self, session)
+        except Exception as exc:
+            # A damaged or empty audio file should not leave a half-built dialog.
+            for child in self.winfo_children():
+                if isinstance(child, TrimWindow):
+                    child.destroy()
+            self._start_idle_level_monitor(restart=True)
+            messagebox.showerror(self._tr("trim_title"), str(exc))
+
+    def _choose_recordings_directory(self) -> None:
+        if self.recorder is not None or self._is_transcription_running():
+            messagebox.showwarning(self._tr("title_busy"), self._tr("msg_wait_transcription_complete"))
+            return
+        selected = filedialog.askdirectory(
+            title=self._tr("title_choose_recordings_directory"),
+            initialdir=str(recordings_root()),
+            mustexist=False,
+        )
+        if not selected:
+            return
+        try:
+            selected_path = set_recordings_root(selected)
+            ensure_recordings_root()
+        except OSError as exc:
+            messagebox.showerror(self._tr("title_error"), str(exc))
+            return
+        self.app_settings["recordings_directory"] = str(selected_path)
+        save_app_settings(self.app_settings)
+        self._refresh_recordings()
+        self._set_status(self._tr("status_recordings_directory_changed", path=selected_path))
+
     def _migrate_legacy_session_aliases(self) -> None:
         legacy_aliases = self.app_settings.get("session_aliases", {})
         if not isinstance(legacy_aliases, dict) or not legacy_aliases:
@@ -49,10 +136,12 @@ class RecordingsMixin:
 
     def _refresh_recordings(self) -> None:
         self._close_recording_alias_editor(commit=True)
+        self._close_recording_language_editor()
         for row in self.recordings_tree.get_children():
             self.recordings_tree.delete(row)
 
         sessions = discover_sessions()
+        latest_batch = latest_transcription_batch_sessions(sessions)
         for session_dir in sessions:
             audio_status, txt_status = self._session_status(session_dir)
             queue_status = self._queue_badge_for_session(session_dir)
@@ -63,15 +152,21 @@ class RecordingsMixin:
                 "",
                 tk.END,
                 iid=str(session_dir),
-                values=(display_name, short_name, duration_text, audio_status, txt_status, queue_status),
+                tags=("latest_batch",) if session_dir in latest_batch else (),
+                values=(display_name, short_name, read_session_language(session_dir, self.language_var.get().strip() or "ru"), duration_text, audio_status, txt_status, queue_status, ""),
             )
         if sessions and not self.recordings_tree.selection():
             self.recordings_tree.selection_set(str(sessions[0]))
         self._log_event(self._tr("log_recordings_refreshed", count=len(sessions)))
         self._on_recording_selected()
+        self._schedule_transcript_buttons()
 
     def _on_recording_selected(self, _event=None) -> None:
         sessions = self._selected_sessions()
+        can_trim = (len(sessions) == 1 and self._session_audio_ready(sessions[0])
+                    and self.recorder is None and not self._is_transcription_running()
+                    and not self.transcription_queue)
+        self.trim_selected_button.configure(state=tk.NORMAL if can_trim else tk.DISABLED)
         if not sessions:
             self.transcribe_selected_button.configure(state=tk.DISABLED)
             self.open_folder_button.configure(state=tk.DISABLED)
@@ -89,10 +184,47 @@ class RecordingsMixin:
             self.delete_selected_button.configure(state=tk.NORMAL)
 
     def _on_recording_double_click(self, event=None) -> str:
+        if event is not None and self.recordings_tree.identify_column(event.x) in (self._recordings_tree_column_id("txt"), self._recordings_tree_column_id("language")):
+            return "break"
         if event is not None and self._begin_recording_alias_edit_from_event(event):
             return "break"
         self._open_selected_folder()
         return "break"
+
+    def _close_recording_language_editor(self) -> None:
+        editor = self.recording_language_editor
+        self.recording_language_editor = None
+        if editor is not None:
+            editor.destroy()
+
+    def _on_recording_language_click(self, event) -> None:
+        tree = self.recordings_tree
+        row = tree.identify_row(event.y)
+        if not row or tree.identify_column(event.x) != self._recordings_tree_column_id("language"):
+            self._close_recording_language_editor()
+            return
+        self._close_recording_alias_editor(commit=True)
+        self._close_recording_language_editor()
+        bbox = tree.bbox(row, "language")
+        if not bbox:
+            return
+        editor = ttk.Combobox(tree, values=("ru", "en", "auto"), state="readonly")
+        current = read_session_language(Path(row), self.language_var.get().strip() or "ru")
+        if current not in editor["values"]:
+            editor.configure(values=(*editor["values"], current))
+        editor.set(current)
+        editor.place(x=bbox[0], y=bbox[1], width=max(bbox[2], 65), height=bbox[3])
+        self.recording_language_editor = editor
+        def selected(_event):
+            try:
+                write_session_language(Path(row), editor.get())
+                tree.set(row, "language", editor.get())
+            except OSError as exc:
+                messagebox.showerror(self._tr("title_error"), str(exc))
+            self._close_recording_language_editor()
+        editor.bind("<<ComboboxSelected>>", selected)
+        editor.bind("<Escape>", lambda _event: self._close_recording_language_editor())
+        editor.focus_set()
 
     def _on_recording_delete_key(self, _event=None) -> str:
         self._delete_selected_recordings()
@@ -196,7 +328,7 @@ class RecordingsMixin:
                 subprocess.Popen(["xdg-open", str(path)])
             self._log_event(self._tr("log_folder_opened", path=path))
         except Exception as exc:
-            self._log_event(self._tr("log_open_folder_error", path=path, error=exc))
+            self._log_event(self._tr("log_open_folder_error", path=path, error=exc), error=True)
             messagebox.showerror(
                 self._tr("title_open_folder"),
                 self._tr("msg_open_folder_failed", path=path, error=exc),

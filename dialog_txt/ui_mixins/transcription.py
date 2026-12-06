@@ -1,22 +1,31 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import queue
 import threading
 import time
+from datetime import datetime, timezone
+from uuid import uuid4
 from pathlib import Path
 from typing import Literal
 
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 from ..models import TranscriptionCancelled, TranscriptionOptions
-from ..storage import discover_sessions, resolve_track_paths, transcript_path
+from ..storage import discover_sessions, resolve_track_paths, transcript_path, mark_transcription_batch, read_session_language
 from ..transcription_backends import (
     is_transcription_library_installed,
     normalize_transcription_library,
 )
+from ..network_whisper import transcribe_over_network
 
 
 class TranscriptionMixin:
+    def _set_progress(self, percent: int) -> None:
+        self.progress.configure(value=percent)
+        ttk.Style(self).configure("Labeled.Horizontal.TProgressbar", text=f"{percent}%")
+
     def _transcribe_selected(self) -> None:
         sessions = self._selected_sessions()
         if not sessions:
@@ -58,6 +67,7 @@ class TranscriptionMixin:
             unique_sessions.append(session_dir)
 
         added = 0
+        new_batch = not self.transcription_queue and self.current_transcription_session is None
         skipped_missing = 0
         skipped_existing = 0
         for session_dir in unique_sessions:
@@ -78,6 +88,10 @@ class TranscriptionMixin:
             added += 1
 
         if added:
+            if new_batch:
+                self.transcription_batch_id = (
+                    datetime.now(timezone.utc).isoformat(timespec="microseconds") + "_" + uuid4().hex
+                )
             self._set_status(
                 self._tr(
                     "status_queue_added",
@@ -98,7 +112,7 @@ class TranscriptionMixin:
         if skipped_existing:
             self._log_event(self._tr("log_queue_skip_already", count=skipped_existing))
         if skipped_missing:
-            self._log_event(self._tr("log_queue_skip_missing", count=skipped_missing))
+            self._log_event(self._tr("log_queue_skip_missing", count=skipped_missing), error=True)
 
         self._refresh_recordings()
         self._start_next_transcription_from_queue()
@@ -152,21 +166,21 @@ class TranscriptionMixin:
 
         mic_path, desktop_path = resolve_track_paths(session_dir)
         if mic_path is None or desktop_path is None:
-            self._log_event(self._tr("log_queue_skip_session_missing_tracks", session=session_dir.name))
+            self._log_event(self._tr("log_queue_skip_session_missing_tracks", session=session_dir.name), error=True)
             return "skip"
         library = normalize_transcription_library(self.transcription_library_var.get())
         # Importing ctranslate2/faster-whisper can take tens of seconds. Only use
         # the interactive installer path when the package is actually absent;
         # full imports and model initialization happen in _transcribe_worker.
-        if not is_transcription_library_installed(library):
+        if self.transcription_mode_var.get() != "network" and not is_transcription_library_installed(library):
             if not self._ensure_transcription_library_ready(interactive=True):
                 return "pause"
 
         self.cancel_transcription_event.clear()
-        self.progress.configure(value=0)
-        self.progress_label.configure(text="0%")
+        self._set_progress(0)
         self.last_progress_log_bucket = -1
         options = self._current_transcription_options()
+        options = replace(options, language=read_session_language(session_dir, options.language))
         self._set_transcription_ui_state(is_running=True)
         self._set_status(self._tr("status_transcription_active", session=session_dir.name))
         self._log_event(
@@ -186,7 +200,14 @@ class TranscriptionMixin:
 
         self.transcription_thread = threading.Thread(
             target=self._transcribe_worker,
-            args=(session_dir, options, self.ui_language),
+            args=(
+                session_dir,
+                options,
+                self.ui_language,
+                self.transcription_mode_var.get(),
+                self._network_whisper_url(),
+                self.transcription_batch_id,
+            ),
             daemon=True,
         )
         self.transcription_thread.start()
@@ -197,15 +218,30 @@ class TranscriptionMixin:
         session_dir: Path,
         options: TranscriptionOptions,
         ui_language: str,
+        transcription_mode: str,
+        network_url: str,
+        batch_id: str,
     ) -> None:
         try:
-            out_path = self.transcriber.transcribe_session(
-                session_dir=session_dir,
-                progress_cb=lambda text, pct: self.event_queue.put(("progress", text, pct)),
-                cancel_event=self.cancel_transcription_event,
-                options=options,
-                ui_language=ui_language,
-            )
+            progress_cb = lambda text, pct: self.event_queue.put(("progress", text, pct))
+            if transcription_mode == "network":
+                out_path = transcribe_over_network(
+                    session_dir=session_dir,
+                    options=options,
+                    ui_language=ui_language,
+                    server_url=network_url,
+                    progress_cb=progress_cb,
+                    cancel_event=self.cancel_transcription_event,
+                )
+            else:
+                out_path = self.transcriber.transcribe_session(
+                    session_dir=session_dir,
+                    progress_cb=progress_cb,
+                    cancel_event=self.cancel_transcription_event,
+                    options=options,
+                    ui_language=ui_language,
+                )
+            mark_transcription_batch(session_dir, batch_id)
             self.event_queue.put(("done", session_dir, out_path))
         except TranscriptionCancelled:
             self.event_queue.put(("cancelled", session_dir))
@@ -238,7 +274,18 @@ class TranscriptionMixin:
 
     def _handle_event(self, event) -> None:
         kind = event[0]
+        if kind == "system_stop":
+            _, reason, stopped_at, recorder = event
+            if recorder is not None and self.recorder is recorder:
+                self._stop_recording(auto_transcribe=False, restart_level_monitor=False,
+                                     stopped_at=stopped_at)
+                text = self._tr("system_stop_" + reason)
+                self._set_status(text)
+                self._log_event(text)
+            return
         if kind == "level":
+            if self.recorder is None and not self.idle_monitoring_enabled:
+                return
             _, source, level = event
             if source in self.level_values:
                 self.level_values[source] = max(0.0, min(1.0, float(level)))
@@ -252,22 +299,31 @@ class TranscriptionMixin:
                 self.level_values[source] = 0.0
                 self.level_last_seen[source] = 0.0
                 self._render_levels()
-            self._log_event(self._tr("log_level_monitor_error", source=source, message=message))
+            self._set_status(self._tr("log_level_monitor_error", source=source, message=message), error=True)
+            self._log_event(self._tr("log_level_monitor_error", source=source, message=message), error=True)
             return
 
         if kind == "recording_error":
+            if len(event) > 2 and event[2] is not self.recorder:
+                return
             # The capture thread has already stopped both tracks. Finalize now so
             # the user learns about the failure within one event-poll interval.
             if self.recorder is not None:
-                self._stop_recording(auto_transcribe=False)
+                try:
+                    devices_changed = self._audio_device_signature() != getattr(self, "_audio_signature", None)
+                except Exception:
+                    devices_changed = False
+                if devices_changed:
+                    self._refresh_microphones()
+                else:
+                    self._stop_recording(auto_transcribe=False)
             return
 
         if kind == "progress":
             _, message, pct = event
             pct_int = int(max(0, min(100, pct)))
-            self.progress.configure(value=pct_int)
-            self.progress_label.configure(text=f"{pct_int}%")
-            self._set_status(message)
+            self._set_progress(pct_int)
+            self._set_status(message, log=False)
             progress_bucket = pct_int // 10
             if progress_bucket > self.last_progress_log_bucket:
                 self.last_progress_log_bucket = progress_bucket
@@ -278,8 +334,7 @@ class TranscriptionMixin:
 
         self.current_transcription_session = None
         self._set_transcription_ui_state(is_running=False)
-        self.progress.configure(value=0)
-        self.progress_label.configure(text="0%")
+        self._set_progress(0)
         self._refresh_recordings()
 
         if kind == "done":
@@ -292,8 +347,6 @@ class TranscriptionMixin:
             else:
                 self._set_status(self._tr("status_done", session=session_dir.name))
             self._log_event(self._tr("log_transcription_done", path=out_path))
-            if not pending:
-                self._open_path_in_file_manager(session_dir)
             self._start_next_transcription_from_queue()
             return
         if kind == "cancelled":
@@ -310,10 +363,10 @@ class TranscriptionMixin:
             _, message = event
             pending = len(self.transcription_queue)
             if pending:
-                self._set_status(self._tr("status_transcription_error_queue_next", pending=pending))
+                self._set_status(self._tr("status_transcription_error_queue_next", pending=pending), error=True)
             else:
-                self._set_status(self._tr("status_transcription_error"))
-            self._log_event(self._tr("log_transcription_error", error=message))
+                self._set_status(self._tr("status_transcription_error"), error=True)
+            self._log_event(self._tr("log_transcription_error", error=message), error=True)
             if not pending:
                 messagebox.showerror(self._tr("title_transcription_error"), message)
             self._start_next_transcription_from_queue()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .config import APP_SETTINGS_FILE, DEFAULT_OTHER_LABEL, DEFAULT_SELF_LABEL
+from .config import APP_SETTINGS_FILE, DEFAULT_NETWORK_WHISPER_PORT, DEFAULT_OTHER_LABEL, DEFAULT_SELF_LABEL
 from .transcription_backends import (
     ALLOWED_DEVICES,
     DEFAULT_DEVICE,
@@ -24,6 +24,8 @@ DEFAULT_AUTO_TRANSCRIBE_AFTER_RECORD = True
 DEFAULT_INCLUDE_TIMESTAMPS = False
 DEFAULT_TRANSCRIBE_MIX_TRACK = False
 DEFAULT_UI_LANGUAGE = "ru"
+DEFAULT_TRANSCRIPTION_MODE = "local"
+DEFAULT_NETWORK_WHISPER_URL = f"http://127.0.0.1:{DEFAULT_NETWORK_WHISPER_PORT}"
 
 ALLOWED_COMPUTE_TYPES = (
     "auto",
@@ -42,6 +44,7 @@ ALLOWED_UI_LANGUAGES = ("ru", "en")
 def _default_settings() -> dict:
     return {
         "last_microphone": "",
+        "last_output": "",
         "speaker_self": DEFAULT_SELF_LABEL,
         "speaker_other": DEFAULT_OTHER_LABEL,
         "auto_transcribe_after_record": DEFAULT_AUTO_TRANSCRIBE_AFTER_RECORD,
@@ -49,12 +52,16 @@ def _default_settings() -> dict:
         "whisper_model": DEFAULT_MODEL,
         "whisper_device": DEFAULT_DEVICE,
         "whisper_language": DEFAULT_LANGUAGE,
+        "recording_language": DEFAULT_LANGUAGE,
         "whisper_beam_size": DEFAULT_BEAM_SIZE,
         "whisper_vad_filter": DEFAULT_VAD_FILTER,
         "whisper_compute_type": DEFAULT_COMPUTE_TYPE,
         "include_timestamps": DEFAULT_INCLUDE_TIMESTAMPS,
         "transcribe_mix_track": DEFAULT_TRANSCRIBE_MIX_TRACK,
         "ui_language": DEFAULT_UI_LANGUAGE,
+        "transcription_mode": DEFAULT_TRANSCRIPTION_MODE,
+        "network_whisper_url": DEFAULT_NETWORK_WHISPER_URL,
+        "recordings_directory": "",
     }
 
 
@@ -111,6 +118,7 @@ def _sanitize_settings(raw: dict | None) -> dict:
 
     return {
         "last_microphone": " ".join(str(payload.get("last_microphone", "")).split()),
+        "last_output": str(payload.get("last_output", "")).strip(),
         "speaker_self": _normalize_label(payload.get("speaker_self", ""), DEFAULT_SELF_LABEL),
         "speaker_other": _normalize_label(payload.get("speaker_other", ""), DEFAULT_OTHER_LABEL),
         "auto_transcribe_after_record": _normalize_bool(
@@ -121,6 +129,7 @@ def _sanitize_settings(raw: dict | None) -> dict:
         "whisper_model": model,
         "whisper_device": device,
         "whisper_language": language,
+        "recording_language": " ".join(str(payload.get("recording_language", language)).split()) or language,
         "whisper_beam_size": _normalize_int(
             payload.get("whisper_beam_size", DEFAULT_BEAM_SIZE),
             DEFAULT_BEAM_SIZE,
@@ -141,6 +150,14 @@ def _sanitize_settings(raw: dict | None) -> dict:
             DEFAULT_TRANSCRIBE_MIX_TRACK,
         ),
         "ui_language": ui_language,
+        "transcription_mode": (
+            "network" if str(payload.get("transcription_mode", "local")).strip().lower() == "network"
+            else "local"
+        ),
+        "network_whisper_url": str(
+            payload.get("network_whisper_url", DEFAULT_NETWORK_WHISPER_URL)
+        ).strip().rstrip("/") or DEFAULT_NETWORK_WHISPER_URL,
+        "recordings_directory": str(payload.get("recordings_directory", "")).strip(),
     }
 
 

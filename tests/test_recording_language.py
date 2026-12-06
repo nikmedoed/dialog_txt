@@ -1,0 +1,67 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from dialog_txt.models import TranscriptionOptions
+from dialog_txt.settings import load_app_settings, save_app_settings
+from dialog_txt.storage import read_session_language, read_session_metadata, write_session_language, write_session_metadata
+from dialog_txt.ui_mixins.transcription import TranscriptionMixin
+
+
+class RecordingLanguageTests(unittest.TestCase):
+    def test_new_recording_language_survives_settings_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            save_app_settings({"whisper_language": "ru", "recording_language": "en"}, path)
+            settings = load_app_settings(path)
+            self.assertEqual(settings["recording_language"], "en")
+            self.assertEqual(settings["whisper_language"], "ru")
+
+    def test_old_settings_use_whisper_language_for_new_recordings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            path.write_text('{"whisper_language": "en"}', encoding="utf-8")
+            self.assertEqual(load_app_settings(path)["recording_language"], "en")
+
+    def test_language_survives_reload_and_preserves_other_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = Path(directory)
+            write_session_metadata(session, {"short_name": "Meeting"})
+            self.assertEqual(read_session_language(session, "ru"), "ru")
+            write_session_language(session, "en")
+            self.assertEqual(read_session_language(session, "ru"), "en")
+            self.assertEqual(read_session_metadata(session)["short_name"], "Meeting")
+            write_session_language(session, "auto")
+            self.assertEqual(read_session_language(session, "ru"), "auto")
+
+    def test_each_transcription_uses_its_recording_language(self):
+        options = TranscriptionOptions("faster-whisper", "model", "cpu", "ru", "A", "B", 5, True, "auto", False, False)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = Mock()
+            app.recorder = None
+            app._is_transcription_running.return_value = False
+            app.transcription_library_var = Mock(get=Mock(return_value="faster-whisper"))
+            app.transcription_mode_var = Mock(get=Mock(return_value="network"))
+            app.cancel_transcription_event = Mock()
+            app.progress = Mock()
+            app.progress_label = Mock()
+            app._current_transcription_options.return_value = options
+            app.ui_language = "ru"
+            app.transcription_batch_id = "batch"
+            for language in ("en", "auto"):
+                session = root / language
+                session.mkdir()
+                write_session_language(session, language)
+                with patch("dialog_txt.ui_mixins.transcription.resolve_track_paths", return_value=(session / "a", session / "b")), patch("dialog_txt.ui_mixins.transcription.threading.Thread") as thread:
+                    result = TranscriptionMixin._start_transcription(app, session)
+                self.assertEqual(result, "started")
+                self.assertEqual(thread.call_args.kwargs["args"][1].language, language)
+            self.assertEqual(options.language, "ru")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
