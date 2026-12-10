@@ -25,4 +25,8 @@ Else
     command = "pythonw.exe """ & mainScript & """"
 End If
 
+If WScript.Arguments.Count > 0 Then
+    If WScript.Arguments(0) = "--queue" Then command = command & " --queue"
+End If
+
 shell.Run command, 0, False

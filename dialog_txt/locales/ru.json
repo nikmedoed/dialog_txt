@@ -1,4 +1,5 @@
 {
+  "btn_open_file_queue": "Очередь файлов",
   "auto_select_model": "Модель по языку записи",
   "tooltip_auto_select_model": "Английский: Qwen3-ASR. Русский: GigaAM v4. Снимите галочку, чтобы выбрать модель вручную.",
   "transcriber_status_detecting_language": "Определяем язык записи…",

@@ -1,3 +1,5 @@
+param([switch]$QueueOnly)
+
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSCommandPath
@@ -23,13 +25,15 @@ function New-Shortcut {
         [Parameter(Mandatory = $true)][string]$TargetPath,
         [string]$WorkingDirectory,
         [string]$Description,
-        [string]$IconLocation
+        [string]$IconLocation,
+        [string]$Arguments
     )
     if (Test-Path $Path) {
         Remove-Item $Path -Force
     }
     $shortcut = $shell.CreateShortcut($Path)
     $shortcut.TargetPath = $TargetPath
+    $shortcut.Arguments = $Arguments
     $shortcut.WorkingDirectory = $WorkingDirectory
     if ($Description) {
         $shortcut.Description = $Description
@@ -41,6 +45,15 @@ function New-Shortcut {
 }
 
 $startMenu = [Environment]::GetFolderPath("Programs")
+$queueLnk = Join-Path $startMenu "ASR Queue.lnk"
+New-Shortcut -Path $queueLnk -TargetPath (Join-Path $env:WINDIR "System32\wscript.exe") `
+    -Arguments ('"{0}" --queue' -f $gui) -WorkingDirectory $root `
+    -Description "Launch the Dialog to TXT transcription queue" -IconLocation (Join-Path $root "dialog_txt\queue.ico")
+Write-Host "Start Menu shortcut created: $queueLnk"
+if ($QueueOnly) {
+    return
+}
+
 $startMenuLnk = Join-Path $startMenu "Dialog to TXT.lnk"
 New-Shortcut -Path $startMenuLnk -TargetPath $gui -WorkingDirectory $root `
     -Description "Launch Dialog to TXT" -IconLocation $icon

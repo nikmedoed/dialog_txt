@@ -7,6 +7,7 @@ $taskbarDir = Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\U
 
 $links = @(
     (Join-Path $startMenu "Dialog to TXT.lnk"),
+    (Join-Path $startMenu "ASR Queue.lnk"),
     (Join-Path $desktop "Dialog to TXT.lnk"),
     (Join-Path $taskbarDir "Dialog to TXT.lnk")
 )

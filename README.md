@@ -193,6 +193,31 @@ Remove integration:
 pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 ```
 
+### File transcription queue
+
+Open **File queue** in the recorder or **ASR Queue** in the
+Windows Start menu. **К записи** in the queue opens the recorder. Both windows
+can stay open while recording or transcription continues. To start the queue
+from PowerShell, run `.\dialog_txt.bat --queue`.
+
+When updating an existing installation, run `uv sync --inexact` to add drag
+and drop support while keeping optional packages, then run
+`pwsh -ExecutionPolicy Bypass -File .\win_install.ps1 -QueueOnly` to add the
+queue shortcut.
+
+Drop audio, video, or folders into the queue, or use the file and folder
+buttons. Folders are scanned recursively and jobs start automatically.
+Choose the model and language before adding files. Auto language chooses
+Russian or English from the audio. Transcripts are saved alongside each
+source as `.txt`. When a TXT already exists, choose skip, overwrite after
+successful recognition, or save a numbered version (the default).
+
+The queue requires `ffmpeg` and `ffprobe` on PATH. Qwen3-ASR and GigaAM use the
+`local-asr` environment installed via `uv tool` (see above). Faster-Whisper
+uses the app environment. The model, language, and TXT policy carry over
+from the pilot in `%LOCALAPPDATA%\DialogTxtQueue`, which also holds worker
+logs. After closing the queue, the next launch starts with an empty list.
+
 ### Usage
 
 1. Select a microphone.
@@ -432,6 +457,33 @@ pwsh -ExecutionPolicy Bypass -File .\win_install.ps1
 ```powershell
 pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 ```
+
+### Очередь расшифровки файлов
+
+Откройте **Очередь файлов** в окне записи или **ASR Queue**
+в меню «Пуск». Кнопка **К записи** в очереди открывает окно записи. Оба окна
+могут оставаться открытыми, пока идёт запись или расшифровка. Из PowerShell
+очередь запускается командой `.\dialog_txt.bat --queue`.
+
+При обновлении существующей установки выполните `uv sync --inexact`,
+чтобы добавить поддержку перетаскивания и сохранить установленные
+дополнительные пакеты. Затем добавьте ярлык очереди командой
+`pwsh -ExecutionPolicy Bypass -File .\win_install.ps1 -QueueOnly`.
+
+Перетащите аудио, видео или папки в окно либо воспользуйтесь кнопками
+добавления. Очередь просматривает вложенные папки и запускает обработку
+автоматически. Перед добавлением выберите модель и язык. В режиме «Авто»
+язык определяется по аудио между русским и английским. Расшифровка сохраняется
+в `.txt` рядом с исходным файлом. Если TXT уже есть, можно пропустить файл,
+перезаписать TXT после успешной расшифровки или сохранить версию с номером
+(по умолчанию).
+
+Для очереди нужны `ffmpeg` и `ffprobe` в PATH. Qwen3-ASR и GigaAM используют
+окружение `local-asr`, установленное через `uv tool` по инструкции выше.
+Faster-Whisper запускается в окружении приложения. Модель, язык и правило
+сохранения TXT подхватываются из настроек пилота в
+`%LOCALAPPDATA%\DialogTxtQueue`. Там же хранятся журналы. После закрытия
+очереди следующий запуск начинается с пустым списком файлов.
 
 ### Как пользоваться
 

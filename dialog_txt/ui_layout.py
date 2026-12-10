@@ -7,6 +7,7 @@ from tkinter.scrolledtext import ScrolledText
 from typing import Callable
 
 from .localization import UI_LANGUAGE_CODES
+from .mode_launcher import open_mode
 from .settings import ALLOWED_COMPUTE_TYPES
 from .transcription_backends import ALLOWED_DEVICES, ALLOWED_TRANSCRIPTION_LIBRARIES
 
@@ -183,6 +184,10 @@ def build_ui(app) -> None:
         relief=tk.FLAT, bd=0, padx=12, pady=2,
     )
     app.record_button.grid(row=0, column=1, sticky=tk.EW)
+    app.open_queue_button = ttk.Button(
+        actions, text=app._tr("btn_open_file_queue"), command=lambda: open_mode(app, queue=True),
+    )
+    app.open_queue_button.grid(row=0, column=2, padx=(5, 0))
     name_row = ttk.Frame(devices_grid)
     name_row.grid(row=1, column=3, columnspan=2, sticky=tk.EW, pady=(4, 0))
     name_row.columnconfigure(1, weight=1)
@@ -489,6 +494,7 @@ def _install_settings_tooltips(app) -> None:
 
 def apply_localization(app, refresh_data: bool = False) -> None:
     app.controls_box.configure(text=app._tr("group_recording"))
+    app.open_queue_button.configure(text=app._tr("btn_open_file_queue"))
     app.mic_label.configure(text=app._tr("label_microphone"))
     app.ui_language_label.configure(text=app._tr("label_ui_language"))
     app.pending_short_name_label.configure(text=app._tr("label_next_short_name"))

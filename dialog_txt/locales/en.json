@@ -1,4 +1,5 @@
 {
+  "btn_open_file_queue": "File queue",
   "auto_select_model": "Model by recording language",
   "tooltip_auto_select_model": "English: Qwen3-ASR. Russian: GigaAM v4. Clear to choose a model manually.",
   "transcriber_status_detecting_language": "Detecting recording language…",
