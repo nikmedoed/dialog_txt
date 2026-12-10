@@ -50,6 +50,7 @@ class RecordingLanguageTests(unittest.TestCase):
             app.progress = Mock()
             app.progress_label = Mock()
             app._current_transcription_options.return_value = options
+            app._session_transcription_options = TranscriptionMixin._session_transcription_options.__get__(app)
             app.ui_language = "ru"
             app.transcription_batch_id = "batch"
             for language in ("en", "auto"):
@@ -81,6 +82,37 @@ class RecordingLanguageTests(unittest.TestCase):
                     dispatched = thread.call_args.kwargs["args"][1]
                     self.assertEqual((dispatched.language, dispatched.transcription_library, dispatched.model_name),
                                      (language or "auto", library, model))
+
+    def test_queue_finishes_current_model_before_switching(self):
+        options = TranscriptionOptions("faster-whisper", "turbo", "cpu", "ru", "A", "B", 5, True, "auto", False, False)
+        with tempfile.TemporaryDirectory() as directory:
+            app = TranscriptionMixin()
+            app.recorder = None
+            app.current_transcription_session = None
+            app.transcription_thread = None
+            app.transcription_queue_model = None
+            app.transcription_queue = []
+            app._current_transcription_options = Mock(return_value=options)
+            app.auto_select_model_var = Mock(get=Mock(return_value=True))
+            app._start_transcription = Mock(return_value="started")
+            app._refresh_recordings = Mock()
+            sessions = []
+            for index, language in enumerate(("en", "ru", "en", "fr", "ru", "de", "en")):
+                session = Path(directory) / str(index)
+                session.mkdir()
+                write_session_language(session, language)
+                sessions.append(session)
+            app.transcription_queue[:] = sessions[:-1]
+            app.transcription_queue_keys = {str(session) for session in app.transcription_queue}
+
+            app._start_next_transcription_from_queue()
+            app.transcription_queue.append(sessions[-1])
+            app.transcription_queue_keys.add(str(sessions[-1]))
+            while app.transcription_queue:
+                app._start_next_transcription_from_queue()
+
+            dispatched = [call.args[0] for call in app._start_transcription.call_args_list]
+            self.assertEqual(dispatched, [sessions[index] for index in (0, 2, 6, 1, 4, 3, 5)])
 
 
 if __name__ == "__main__":

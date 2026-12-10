@@ -93,9 +93,12 @@ class TranscriptionMixin:
 
         if added:
             if new_batch:
+                self.transcription_queue_model = None
                 self.transcription_batch_id = (
                     datetime.now(timezone.utc).isoformat(timespec="microseconds") + "_" + uuid4().hex
                 )
+            if len(self.transcription_queue) > 1:
+                self._order_transcription_queue()
             self._set_status(
                 self._tr(
                     "status_queue_added",
@@ -130,23 +133,35 @@ class TranscriptionMixin:
         return cleared
 
     def _start_next_transcription_from_queue(self) -> None:
-        if self.recorder is not None or self._is_transcription_running():
+        if (self.recorder is not None or self.current_transcription_session is not None
+                or self._is_transcription_running()):
             return
 
+        options_by_session = self._order_transcription_queue()
         while self.transcription_queue:
             session_dir = self.transcription_queue[0]
-            start_result = self._start_transcription(session_dir)
-            if start_result == "started":
-                self.transcription_queue.pop(0)
-                self.transcription_queue_keys.discard(self._queue_key(session_dir))
-                self._refresh_recordings()
+            options = options_by_session[session_dir]
+            start_result = self._start_transcription(session_dir, options)
+            if start_result == "pause":
                 return
-            if start_result == "skip":
-                self.transcription_queue.pop(0)
-                self.transcription_queue_keys.discard(self._queue_key(session_dir))
-                self._refresh_recordings()
-                continue
-            return
+            self.transcription_queue.pop(0)
+            self.transcription_queue_keys.discard(self._queue_key(session_dir))
+            if start_result == "started":
+                self.transcription_queue_model = (options.transcription_library, options.model_name)
+            self._refresh_recordings()
+            if start_result == "started":
+                return
+
+    def _order_transcription_queue(self) -> dict[Path, TranscriptionOptions]:
+        options_by_session = {}
+        groups: dict[tuple[str, str], list[Path]] = {}
+        for session_dir in self.transcription_queue:
+            options = self._session_transcription_options(session_dir)
+            options_by_session[session_dir] = options
+            groups.setdefault((options.transcription_library, options.model_name), []).append(session_dir)
+        current_group = groups.pop(self.transcription_queue_model, []) if self.transcription_queue_model else []
+        self.transcription_queue[:] = [*current_group, *(session for group in groups.values() for session in group)]
+        return options_by_session
 
     def _queue_position_for_session(self, session_dir: Path) -> int | None:
         key = self._queue_key(session_dir)
@@ -162,7 +177,20 @@ class TranscriptionMixin:
         position = self._queue_position_for_session(session_dir)
         return str(position) if position is not None else ""
 
-    def _start_transcription(self, session_dir: Path) -> Literal["started", "skip", "pause"]:
+    def _session_transcription_options(self, session_dir: Path) -> TranscriptionOptions:
+        options = self._current_transcription_options()
+        if self.auto_select_model_var.get():
+            language = read_session_language(session_dir, "auto")
+            return automatic_model_options(replace(options, device="auto", compute_type="auto"), language)
+        if options.transcription_library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
+            _, language = LOCAL_ASR_MODELS[options.model_name]
+        else:
+            language = read_session_language(session_dir, options.language)
+        return replace(options, language=language)
+
+    def _start_transcription(
+        self, session_dir: Path, options: TranscriptionOptions | None = None,
+    ) -> Literal["started", "skip", "pause"]:
         if self.recorder is not None:
             return "pause"
         if self._is_transcription_running():
@@ -172,15 +200,8 @@ class TranscriptionMixin:
         if mic_path is None or desktop_path is None:
             self._log_event(self._tr("log_queue_skip_session_missing_tracks", session=session_dir.name), error=True)
             return "skip"
-        options = self._current_transcription_options()
-        if self.auto_select_model_var.get():
-            language = read_session_language(session_dir, "auto")
-            options = automatic_model_options(replace(options, device="auto", compute_type="auto"), language)
-        elif options.transcription_library == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
-            _, language = LOCAL_ASR_MODELS[options.model_name]
-            options = replace(options, language=language)
-        else:
-            options = replace(options, language=read_session_language(session_dir, options.language))
+        if options is None:
+            options = self._session_transcription_options(session_dir)
 
         library = options.transcription_library
         dependency = TRANSCRIPTION_LIBRARY_FASTER if library == TRANSCRIPTION_LIBRARY_AUTO else library

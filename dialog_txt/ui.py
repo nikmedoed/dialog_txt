@@ -65,6 +65,7 @@ class App(
         self.current_transcription_session: Path | None = None
         self.transcription_queue: list[Path] = []
         self.transcription_queue_keys: set[str] = set()
+        self.transcription_queue_model: tuple[str, str] | None = None
 
         self.app_settings = load_app_settings()
         set_recordings_root(self.app_settings.get("recordings_directory"))
