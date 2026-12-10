@@ -164,7 +164,36 @@ def main():
                     time.sleep(.01)
                 assert app.trim_window is None
                 assert sf.info(str(session / "mix.ogg")).frames == 240000
-                print("Windows native lock/suspend, no resume, editor input, background trim and undo: OK")
+
+                app.deiconify()
+                app.update()
+                tree = app.recordings_tree
+                tree.selection_remove(str(session))
+                x, y, _, _ = tree.bbox(str(session), "session")
+                with patch("tkinter.Menu.tk_popup") as popup:
+                    tree.event_generate("<Button-3>", x=x + 5, y=y + 5)
+                    popup.assert_called_once()
+                assert tree.selection() == (str(session),)
+                menu = app.recording_menu
+                assert menu.entrycget(0, "label") == app._tr("recording_duplicate")
+                assert menu.entrycget(2, "label") == app._tr("btn_trim")
+                menu.invoke(0)
+                copy = Path(tree.selection()[0])
+                assert copy != session
+                assert (copy / "mix.ogg").read_bytes() == (session / "mix.ogg").read_bytes()
+                app._trim_selected_recording()
+                editor = app.trim_window
+                editor._move_cursor(10.25)
+                editor.start_button.invoke()
+                editor.apply_button.invoke()
+                deadline = time.monotonic() + 10
+                while app.trim_window is not None and time.monotonic() < deadline:
+                    app.update()
+                    time.sleep(.01)
+                assert app.trim_window is None
+                assert sf.info(str(copy / "mix.ogg")).frames == 158000
+                assert sf.info(str(session / "mix.ogg")).frames == 240000
+                print("Windows lock/suspend, recording context menu and duplication, start/end trim and undo: OK")
             finally:
                 if app.trim_window:
                     app.trim_window.close(restart_monitor=False)

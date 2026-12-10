@@ -436,6 +436,7 @@ def build_ui(app) -> None:
     app.recordings_tree.bind("<<TreeviewSelect>>", app._on_recording_selected)
     app.recordings_tree.bind("<ButtonRelease-1>", app._on_recording_language_click, add="+")
     app.recordings_tree.bind("<Double-1>", app._on_recording_double_click)
+    app.recordings_tree.bind("<Button-3>", app._show_recording_menu)
     app.recordings_tree.bind("<Delete>", app._on_recording_delete_key)
     app.recordings_tree.bind("<F2>", app._on_recording_rename_key)
 

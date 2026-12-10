@@ -81,6 +81,28 @@ class AudioEditTests(unittest.TestCase):
         restore_session(self.session)
         self.assertEqual((self.session / "mic.ogg").read_bytes(), self.originals["mic.ogg"])
 
+    def test_trim_start_keeps_aligned_suffix_and_updates_recording_clock(self):
+        original, _ = sf.read(str(self.session / "mic.ogg"))
+        trim_session(self.session, 1.251, from_start=True)
+        cutoff = round(1.251 * self.rate)
+        for name, length in (("mic.ogg", 24000), ("desktop.ogg", 23900), ("mix.ogg", 23800)):
+            self.assertEqual(sf.info(str(self.session / name)).frames, length - cutoff)
+        retained, _ = sf.read(str(self.session / "mic.ogg"))
+        self.assertGreater(np.corrcoef(retained, original[cutoff:])[0, 1], 0.99)
+        metadata = read_session_metadata(self.session)
+        self.assertEqual(datetime.fromisoformat(metadata["audio_start_at"]), datetime(2026, 10, 1, 0, 0, 0, 251000))
+        self.assertEqual(metadata["ended_at"], "2026-10-01T00:00:02.000")
+        self.assertFalse((self.session / "transcript.txt").exists())
+        restore_session(self.session)
+        for name, content in self.originals.items():
+            self.assertEqual((self.session / name).read_bytes(), content)
+
+    def test_trim_start_preserves_exhausted_track_as_silence(self):
+        trim_session(self.session, 2.99, from_start=True)
+        retained, _ = sf.read(str(self.session / "desktop.ogg"))
+        np.testing.assert_array_equal(retained, np.zeros(80))
+        self.assertAlmostEqual(audio_duration(self.session), 0.01)
+
     def test_rollback_if_replacement_fails(self):
         replace = Path.replace
         failed = False

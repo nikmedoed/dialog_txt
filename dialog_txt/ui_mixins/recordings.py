@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 from ..settings import save_app_settings
 from ..storage import (
     discover_sessions,
+    duplicate_session,
     latest_transcription_batch_sessions,
     ensure_recordings_root,
     read_session_alias,
@@ -54,6 +55,7 @@ class RecordingsMixin:
                                     cursor="hand2", takefocus=True,
                                     command=lambda session=Path(row): self._save_transcript_to_downloads(session))
                 HoverTooltip(button, lambda: self._tr("tooltip_save_txt"))
+                button.bind("<Button-3>", lambda event, item=row: self._show_recording_menu(event, item))
                 self._transcript_buttons[row] = button
             x, y, width, height = bbox
             button.place(x=x + (width - 22) // 2, y=y + 1, width=22, height=height - 2)
@@ -229,6 +231,60 @@ class RecordingsMixin:
     def _on_recording_delete_key(self, _event=None) -> str:
         self._delete_selected_recordings()
         return "break"
+
+    def _show_recording_menu(self, event, row=None) -> str:
+        tree = self.recordings_tree
+        if row is None:
+            if tree.identify_region(event.x, event.y) != "cell":
+                return "break"
+            row = tree.identify_row(event.y)
+        if not tree.exists(row):
+            return "break"
+        self._close_recording_alias_editor(commit=True)
+        self._close_recording_language_editor()
+        tree.selection_set(row)
+        tree.focus(row)
+        tree.focus_set()
+        self._on_recording_selected()
+        session = Path(row)
+        can_duplicate = self._session_audio_ready(session) and self._queue_badge_for_session(session) == ""
+        menu = tk.Menu(tree, tearoff=False)
+        menu.add_command(label=self._tr("recording_duplicate"), command=self._duplicate_selected_recording,
+                         state=tk.NORMAL if can_duplicate else tk.DISABLED)
+        menu.add_command(label=self._tr("recording_rename"), command=self._on_recording_rename_key)
+        for label, button in (("btn_trim", self.trim_selected_button),
+                              ("btn_queue_selected", self.transcribe_selected_button),
+                              ("btn_open_folder", self.open_folder_button)):
+            menu.add_command(label=self._tr(label), state=button.cget("state"), command=button.invoke)
+        if transcript_path(session).is_file():
+            menu.add_command(label=self._tr("tooltip_save_txt"),
+                             command=lambda: self._save_transcript_to_downloads(session))
+        menu.add_separator()
+        menu.add_command(label=self._tr("btn_delete_selected"), state=self.delete_selected_button.cget("state"),
+                         command=self.delete_selected_button.invoke)
+        if getattr(self, "recording_menu", None) is not None:
+            self.recording_menu.destroy()
+        self.recording_menu = menu
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def _duplicate_selected_recording(self) -> None:
+        session = self._selected_session()
+        if session is None or self._queue_badge_for_session(session):
+            return
+        try:
+            copy = duplicate_session(session)
+        except OSError as exc:
+            messagebox.showerror(self._tr("title_error"), self._tr("msg_duplicate_failed", error=exc), parent=self)
+            return
+        self._refresh_recordings()
+        self.recordings_tree.selection_set(str(copy))
+        self.recordings_tree.focus(str(copy))
+        self.recordings_tree.see(str(copy))
+        self._set_status(self._tr("status_recording_duplicated", name=copy.name))
 
     def _on_recording_rename_key(self, _event=None) -> str:
         session = self._selected_session()

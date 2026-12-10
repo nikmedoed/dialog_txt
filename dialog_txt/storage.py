@@ -124,6 +124,18 @@ def _rename_completed_session(source: Path, destination: Path, name: str) -> Pat
         suffix += 1
 
 
+def duplicate_session(session: Path) -> Path:
+    with tempfile.TemporaryDirectory(prefix="_duplicate_", dir=session.parent) as workspace:
+        copy = Path(workspace) / "session"
+        shutil.copytree(session, copy)
+        metadata = read_session_metadata(copy)
+        if "recording_id" in metadata or "transcription_batch" in metadata:
+            metadata.pop("recording_id", None)
+            metadata.pop("transcription_batch", None)
+            write_session_metadata(copy, metadata)
+        return _rename_completed_session(copy, session.parent, f"{session.name}_copy")
+
+
 def publish_staged_session(session_dir: Path, destination: Path) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     recording_id = session_dir.parent.name

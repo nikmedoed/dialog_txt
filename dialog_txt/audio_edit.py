@@ -43,7 +43,8 @@ def time_text(seconds: float) -> str:
 
 
 def session_start(session: Path) -> datetime | None:
-    value = read_session_metadata(session).get("created_at")
+    metadata = read_session_metadata(session)
+    value = metadata.get("audio_start_at") or metadata.get("created_at")
     try:
         return datetime.fromisoformat(value)
     except (ValueError, TypeError):
@@ -142,10 +143,11 @@ def _install(session: Path, prepared: Path, backup: Path) -> None:
         raise
 
 
-def trim_session(session: Path, end: float) -> Path:
+def trim_session(session: Path, end: float, *, from_start: bool = False) -> Path:
+    cutoff = end
     duration = audio_duration(session)
-    if not math.isfinite(end) or not 0 < end < duration:
-        raise ValueError("The end must be inside the recording")
+    if not math.isfinite(cutoff) or not 0 < cutoff < duration:
+        raise ValueError("The cut must be inside the recording")
     with tempfile.TemporaryDirectory(prefix="_trim_", dir=session) as staging:
         prepared = Path(staging)
         for name in AUDIO_FILES:
@@ -153,19 +155,25 @@ def trim_session(session: Path, end: float) -> Path:
             if not path.exists():
                 continue
             with sf.SoundFile(str(path)) as source:
-                frames = min(source.frames, round(end * source.samplerate))
-                if source.frames and frames < 1:
+                boundary = min(source.frames, round(cutoff * source.samplerate))
+                first, last = (boundary, source.frames) if from_start else (0, boundary)
+                # Keep an exhausted track as silence so callers still have both channels.
+                silent = from_start and source.frames / source.samplerate < duration and first == last
+                if source.frames and not silent and (first == last or (from_start and first == 0)):
                     raise ValueError("The retained audio must be at least one sample long")
-                if frames == source.frames:
+                if not silent and first == 0 and last == source.frames:
                     # Preserve a shorter track without unnecessarily re-encoding it.
                     shutil.copy2(path, prepared / name)
                     continue
                 with sf.SoundFile(str(prepared / name), "w", samplerate=source.samplerate,
                                   channels=source.channels, format=source.format,
                                   subtype=source.subtype) as output:
-                    remaining = frames
+                    source.seek(first)
+                    remaining = round((duration - cutoff) * source.samplerate) if silent else last - first
                     while remaining:
-                        block = source.read(min(65536, remaining), dtype="float32", always_2d=True)
+                        count = min(65536, remaining)
+                        block = (np.zeros((count, source.channels), dtype=np.float32) if silent
+                                 else source.read(count, dtype="float32", always_2d=True))
                         if not len(block):
                             raise OSError(f"Unexpected end of {name}")
                         output.write(block)
@@ -176,11 +184,14 @@ def trim_session(session: Path, end: float) -> Path:
         metadata["duration_seconds"] = audio_duration(prepared)
         start = session_start(session)
         if start:
+            if from_start:
+                start += timedelta(seconds=duration - metadata["duration_seconds"])
+                metadata["audio_start_at"] = start.isoformat(timespec="microseconds")
             metadata["ended_at"] = (start + timedelta(seconds=metadata["duration_seconds"])).isoformat(timespec="milliseconds")
         metadata["trim_backup"] = backup.relative_to(session).as_posix()
         metadata["trimmed_at"] = datetime.now().isoformat(timespec="seconds")
         (prepared / METADATA_FILE_NAME).write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-        # Old transcripts describe the removed tail. They live in the backup, and
+        # Old transcripts describe the untrimmed recording. They live in the backup, and
         # disappear from the active session so it can be transcribed again.
         _install(session, prepared, backup)
         return backup

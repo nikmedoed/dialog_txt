@@ -109,6 +109,7 @@ class TrimWindow(tk.Toplevel):
         self.view_start = 0.0
         self.view_end = self.duration
         self.cutoff = self.duration
+        self.from_start = False
         self.cursor = self.duration
         self.edited_field = None
         self.updating_fields = False
@@ -171,25 +172,32 @@ class TrimWindow(tk.Toplevel):
         self.preview_button.pack(side=tk.LEFT, padx=6)
         self.cut_button = self._button(playback, text=self.tr("trim_cut_here"), command=self._cut_here)
         self.cut_button.pack(side=tk.LEFT)
+        self.start_button = self._button(playback, text=self.tr("trim_start_here"),
+                                         command=lambda: self._cut_here(from_start=True))
+        self.start_button.pack(side=tk.LEFT, padx=(4, 0))
         steps = ttk.Frame(playback)
         steps.pack(side=tk.LEFT, padx=8)
         for delta in (-30, -5, -1, 1, 5, 30):
             self._button(steps, text=f"{delta:+}", width=4,
                          command=lambda d=delta: self._nudge(d)).pack(side=tk.LEFT, padx=(0, 3))
-        self.position_label = ttk.Label(playback)
+        seek_row = ttk.Frame(body)
+        seek_row.pack(fill=tk.X, pady=(2, 6))
+        self.position_label = ttk.Label(seek_row)
         self.position_label.pack(side=tk.RIGHT)
-        self.seek = ttk.Scale(body, from_=0, to=self.duration, command=self._seek, takefocus=False)
-        self.seek.pack(fill=tk.X, pady=(2, 6))
-        inputs = ttk.LabelFrame(body, text=self.tr("trim_end_group"), padding=6)
+        self.seek = ttk.Scale(seek_row, from_=0, to=self.duration, command=self._seek, takefocus=False)
+        self.seek.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+        inputs = ttk.LabelFrame(body, text=self.tr("trim_boundary_group"), padding=6)
         inputs.pack(fill=tk.X, pady=(0, 6))
         inputs.columnconfigure(3, weight=1)
-        ttk.Label(inputs, text=self.tr("trim_duration")).grid(row=0, column=0, sticky=tk.W)
+        self.duration_label = ttk.Label(inputs)
+        self.duration_label.grid(row=0, column=0, sticky=tk.W)
         self.duration_var = tk.StringVar(value=time_text(self.duration))
         duration_entry = self.duration_entry = ttk.Entry(inputs, textvariable=self.duration_var, width=22)
         duration_entry.grid(row=0, column=1, sticky=tk.W, padx=(8, 0))
         duration_entry.bind("<Return>", lambda e: self._from_duration())
         self._button(inputs, text=self.tr("trim_set"), command=self._from_duration).grid(row=0, column=2, padx=(6, 0))
-        ttk.Label(inputs, text=self.tr("trim_clock")).grid(row=1, column=0, sticky=tk.W, pady=(3, 0))
+        self.clock_label = ttk.Label(inputs)
+        self.clock_label.grid(row=1, column=0, sticky=tk.W, pady=(3, 0))
         self.clock_var = tk.StringVar()
         self.clock_entry = ttk.Entry(inputs, textvariable=self.clock_var, width=22)
         self.clock_entry.grid(row=1, column=1, sticky=tk.W, padx=(8, 0), pady=(3, 0))
@@ -213,7 +221,7 @@ class TrimWindow(tk.Toplevel):
         self._button(actions, text=self.tr("trim_close"), command=self.close).pack(side=tk.RIGHT, padx=8)
         self.duration_var.trace_add("write", lambda *args: self._input_changed("duration"))
         self.clock_var.trace_add("write", lambda *args: self._input_changed("clock"))
-        self._set_cutoff(self.duration)
+        self._set_cutoff(self.duration, False)
         self.grab_set()
         self._install_keys()
         self.detail_canvas.focus_set()
@@ -308,7 +316,9 @@ class TrimWindow(tk.Toplevel):
                 canvas.create_line(x, middle - amplitude, x, middle + amplitude, fill="#5dd5bf")
         span = max(end - start, 0.001)
         cut_x = (self.cutoff - start) / span * width
-        if cut_x < width:
+        if self.from_start and cut_x > 0:
+            canvas.create_rectangle(0, 0, min(width, cut_x), height, fill="#d9535f", stipple="gray50", outline="")
+        elif not self.from_start and cut_x < width:
             canvas.create_rectangle(max(0, cut_x), 0, width, height, fill="#d9535f", stipple="gray50", outline="")
         if 0 <= cut_x <= width:
             canvas.create_line(cut_x, 0, cut_x, height, fill="#ffbe63", width=2)
@@ -361,8 +371,13 @@ class TrimWindow(tk.Toplevel):
         finally:
             self.updating_fields = False
         self.edited_field = None
-        self.summary.configure(text=self.tr("trim_keep", keep=time_text(self.cutoff)))
-        self.remove_summary.configure(text=self.tr("trim_remove", remove=time_text(self.duration - self.cutoff)))
+        from_start = self.from_start
+        self.duration_label.configure(text=self.tr("trim_start_duration" if from_start else "trim_duration"))
+        self.clock_label.configure(text=self.tr("trim_start_clock" if from_start else "trim_clock"))
+        remove = self.cutoff if from_start else self.duration - self.cutoff
+        self.summary.configure(text=self.tr("trim_keep", keep=time_text(self.duration - remove)))
+        self.remove_summary.configure(text=self.tr("trim_remove_start" if from_start else "trim_remove",
+                                                   remove=time_text(remove)))
         self.apply_button.configure(state=tk.NORMAL if not self.busy and 0 < self.cutoff < self.duration else tk.DISABLED)
         self._draw()
         if recenter:
@@ -419,8 +434,9 @@ class TrimWindow(tk.Toplevel):
         position = self.player.position if self.player.thread is not None else self.cursor
         self._move_cursor(position + delta)
 
-    def _cut_here(self):
+    def _cut_here(self, *, from_start=False):
         if not self.busy:
+            self.from_start = from_start
             if self.player.thread is not None:
                 self.cursor = self.player.position
             self._set_cutoff(self.cursor, False)
@@ -448,7 +464,7 @@ class TrimWindow(tk.Toplevel):
                 self._input_error(exc)
 
     def _validate_selection(self, value):
-        if not 0 < value <= self.duration:
+        if not 0 <= value <= self.duration:
             raise ValueError(self.tr("trim_outside"))
         self._select(value, True)
 
@@ -511,7 +527,8 @@ class TrimWindow(tk.Toplevel):
             return
         self._begin_edit()
         cutoff = self.cutoff
-        self._worker("saved", lambda: trim_session(self.session, cutoff))
+        from_start = self.from_start
+        self._worker("saved", lambda: trim_session(self.session, cutoff, from_start=from_start))
 
     def _undo(self):
         if not self.busy:
