@@ -100,8 +100,9 @@ selection sets the recognition language. The engine uses its own long-audio
 segmentation. Dialog to TXT keeps per-track transcripts, speaker labels and
 optional timestamps. Mix transcription uses segment-level speaker attribution.
 
-Run setup on the transcription machine (the server in network mode). An
-existing `local-asr` installation can be reused. For a new Windows CUDA
+Run setup on the transcription machine (the server in network mode). The
+recorder and file queue use the same ASR worker and look for compatible
+Python packages in the app and uv tool environments. For a new Windows CUDA
 installation with Python 3.12 and FFmpeg on PATH, run from the repo root:
 
 ```powershell
@@ -212,8 +213,11 @@ Russian or English from the audio. Transcripts are saved alongside each
 source as `.txt`. When a TXT already exists, choose skip, overwrite after
 successful recognition, or save a numbered version (the default).
 
-The queue requires `ffmpeg` and `ffprobe` on PATH. Qwen3-ASR and GigaAM use the
-`local-asr` environment installed via `uv tool` (see above). Faster-Whisper
+The queue requires `ffmpeg` and `ffprobe` on PATH. For GigaAM and Qwen3-ASR,
+the queue checks the app environment and environments reported by
+`uv tool dir` for the required Python packages. Qwen3-ASR also needs GigaAM
+in the same environment for voice activity detection. The setup above installs
+both. Faster-Whisper
 uses the app environment. The model, language, and TXT policy carry over
 from the pilot in `%LOCALAPPDATA%\DialogTxtQueue`, which also holds worker
 logs. After closing the queue, the next launch starts with an empty list.
@@ -478,8 +482,10 @@ pwsh -ExecutionPolicy Bypass -File .\win_uninstall.ps1
 перезаписать TXT после успешной расшифровки или сохранить версию с номером
 (по умолчанию).
 
-Для очереди нужны `ffmpeg` и `ffprobe` в PATH. Qwen3-ASR и GigaAM используют
-окружение `local-asr`, установленное через `uv tool` по инструкции выше.
+Для очереди нужны `ffmpeg` и `ffprobe` в PATH. Для GigaAM и Qwen3-ASR очередь
+ищет нужные пакеты в окружении приложения и в окружениях из `uv tool dir`.
+Для Qwen3-ASR в том же окружении нужен GigaAM, который находит участки речи.
+Установка по инструкции выше добавляет оба пакета.
 Faster-Whisper запускается в окружении приложения. Модель, язык и правило
 сохранения TXT подхватываются из настроек пилота в
 `%LOCALAPPDATA%\DialogTxtQueue`. Там же хранятся журналы. После закрытия

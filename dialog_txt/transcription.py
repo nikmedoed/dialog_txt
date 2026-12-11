@@ -1135,7 +1135,7 @@ class WhisperTranscriber:
             progress_cb(tr(ui_language, "transcriber_status_track", speaker=speaker), 5.0 + index * 30.0)
             with sf.SoundFile(str(audio_path), mode="r") as audio_file:
                 activity = self._detect_speech_ranges(audio_file=audio_file, strict_filter=options.vad_filter)
-            segments, runtime_device = recognize_track(audio_path, model, options.device, speaker, cancel_event)
+            segments, runtime_device = recognize_track(audio_path, model, options.device, speaker, cancel_event, language=language)
             resolved = self._finalize_segments(segments)
             tracks.append({
                 "key": key, "audio_path": audio_path, "speaker": speaker,
@@ -1152,7 +1152,7 @@ class WhisperTranscriber:
         mix_path = session_dir / MIX_FILE_NAME
         if options.transcribe_mix_track and mix_path.is_file():
             progress_cb(tr(ui_language, "transcriber_status_track", speaker=mix_path.stem), 65.0)
-            mix_segments, runtime_device = recognize_track(mix_path, model, options.device, "", cancel_event)
+            mix_segments, runtime_device = recognize_track(mix_path, model, options.device, "", cancel_event, language=language)
             if mix_segments:
                 resolved_segments = self._assign_mix_speakers(mix_segments, tracks)
         if cancel_event.is_set():

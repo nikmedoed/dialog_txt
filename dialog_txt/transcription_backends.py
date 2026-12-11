@@ -142,8 +142,18 @@ def default_model_for_library(
 def check_transcription_library_available(library: str) -> tuple[bool, str]:
     normalized = normalize_transcription_library(library)
     if normalized == TRANSCRIPTION_LIBRARY_LOCAL_ASR:
-        missing = [name for name in ("local-asr", "ffmpeg") if not shutil.which(name)]
-        return not missing, ", ".join(missing)
+        from .queue_engine import worker_python
+
+        if not shutil.which("ffmpeg"):
+            return False, "ffmpeg"
+        try:
+            worker_python("v4")
+        except RuntimeError:
+            try:
+                worker_python("qwen")
+            except RuntimeError as exc:
+                return False, str(exc)
+        return True, ""
     try:
         if normalized == TRANSCRIPTION_LIBRARY_FASTER:
             ctranslate2 = importlib.import_module("ctranslate2")

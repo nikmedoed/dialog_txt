@@ -101,7 +101,7 @@ class App(TkinterDnD.Tk):
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 10), background=COLORS["page"], foreground=COLORS["text"])
-        style.configure("TButton", padding=(10, 5))
+        style.configure("TButton", padding=(6, 2))
         style.configure("TCombobox", padding=4)
         style.configure("Muted.TLabel", foreground=COLORS["muted"])
         style.configure("Treeview", rowheight=23, background=COLORS["surface"],
@@ -200,16 +200,25 @@ class App(TkinterDnD.Tk):
         self.error_panel.grid(row=2, column=0, columnspan=2, sticky="ew")
         self.error_panel.columnconfigure(0, weight=1)
         ttk.Label(self.error_panel, text="Ошибка").grid(row=0, column=0, sticky="w")
-        ttk.Button(
-            self.error_panel, text="Копировать ошибку", command=self._copy_selected_error,
-        ).grid(row=0, column=1, columnspan=2, sticky="e")
+        tk.Button(
+            self.error_panel, text="Копировать", command=self._copy_selected_error,
+            font=("Segoe UI", 9), relief="flat", borderwidth=0, padx=4, pady=0,
+            cursor="hand2", bg=COLORS["page"], fg=COLORS["accent"],
+        ).grid(row=0, column=1, sticky="e")
         self.error_text = tk.Text(
-            self.error_panel, height=3, width=1, wrap="word", state="disabled",
+            self.error_panel, height=2, width=1, wrap="word", state="disabled",
             font=("Segoe UI", 10), bg=COLORS["surface"], fg=COLORS["text"],
             padx=4, pady=2,
         )
         error_scroll = ttk.Scrollbar(self.error_panel, command=self.error_text.yview)
-        self.error_text.configure(yscrollcommand=error_scroll.set)
+        def update_error_scroll(first, last):
+            error_scroll.set(first, last)
+            if float(first) == 0 and float(last) == 1:
+                error_scroll.grid_remove()
+            else:
+                error_scroll.grid()
+
+        self.error_text.configure(yscrollcommand=update_error_scroll)
         self.error_text.grid(row=1, column=0, columnspan=2, sticky="ew")
         error_scroll.grid(row=1, column=2, sticky="ns")
         self.error_text.bind("<<SelectAll>>", self._select_error_text)

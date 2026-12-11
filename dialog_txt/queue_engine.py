@@ -143,6 +143,44 @@ class QueueState:
         return (100 * addressed / total if total else 0), complete, len(jobs), failed
 
 
+def worker_python(model: str) -> Path:
+    python = Path(sys.executable).with_name("python.exe") if os.name == "nt" else Path(sys.executable)
+    if model == "whisper":
+        return python
+    candidates = [python]
+    try:
+        result = subprocess.run(["uv", "tool", "dir"], check=True, capture_output=True,
+                                encoding="utf-8", creationflags=CREATE_NO_WINDOW, timeout=5)
+        tools_dir = Path(result.stdout.strip())
+        if result.stdout.strip() and tools_dir.is_dir():
+            executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+            candidates.extend(folder / executable for folder in sorted(tools_dir.iterdir()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    modules = ("torch", "gigaam", "qwen_asr") if model == "qwen" else ("torch", "gigaam")
+    probe = "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(m) for m in sys.argv[1:]))"
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            if subprocess.run([str(candidate), "-c", probe, *modules],
+                              capture_output=True, creationflags=CREATE_NO_WINDOW,
+                              timeout=5).returncode == 0:
+                return candidate
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    raise RuntimeError(f"Для {MODELS[model]} нужны пакеты {', '.join(modules)} в одном окружении. "
+                       "Установите движок по разделу Qwen3-ASR и GigaAM в README.")
+
+
+def worker_command(model: str) -> list[str]:
+    return [str(worker_python(model)), "-u", "-m", "dialog_txt.asr_worker", model]
+
+
+def worker_environment() -> dict[str, str]:
+    return {**os.environ, "PYTHONIOENCODING": "utf-8", "DIALOG_QUEUE_PYTHON": sys.executable}
+
+
 class ModelProcess:
     """A child process owns exactly one model and accepts multiple file requests."""
 
@@ -152,28 +190,15 @@ class ModelProcess:
         self.process: subprocess.Popen | None = None
         self.log: Path | None = None
 
-    def _python(self, model: str) -> Path:
-        python = Path(sys.executable).with_name("python.exe") if os.name == "nt" else Path(sys.executable)
-        if model == "whisper":
-            return python
-        result = subprocess.run(["uv", "tool", "dir"], check=True, capture_output=True,
-                                encoding="utf-8", creationflags=CREATE_NO_WINDOW)
-        venv = Path(result.stdout.strip()) / "local-recording-asr"
-        tool_python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-        if not tool_python.is_file():
-            raise RuntimeError("Не найдено окружение local-asr. См. установку через uv tool в README.")
-        return tool_python
-
     def _start(self, model: str):
-        python = self._python(model)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         self.log = self.log_dir / f"{model}.log"
-        command = [str(python), "-u", "-m", "dialog_txt.asr_worker", model]
+        command = worker_command(model)
         with self.log.open("w", encoding="utf-8") as stderr:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                 text=True, encoding="utf-8", cwd=PROJECT_ROOT,
-                env={**os.environ, "PYTHONIOENCODING": "utf-8", "DIALOG_QUEUE_PYTHON": str(sys.executable)},
+                env=worker_environment(),
                 creationflags=CREATE_NO_WINDOW,
             )
         self.model = model

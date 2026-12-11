@@ -23,7 +23,7 @@ def progress(percent: float, message: str):
 def to_wav(source: Path, target: Path) -> float:
     try:
         duration = audio_duration(source)
-    except subprocess.TimeoutExpired:
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         # Duration only drives the decoding progress bar. FFmpeg can still
         # read the audio, and the resulting WAV supplies the actual duration.
         duration = 0
@@ -125,7 +125,7 @@ class Recognizer:
         self.model = WhisperModel("large-v3", device=device,
                                   compute_type="int8_float16" if device == "cuda" else "int8")
 
-    def recognize(self, wav: Path, seconds: float, language: str) -> list[str]:
+    def recognize(self, wav: Path, seconds: float, language: str) -> list[tuple[float, float, str]]:
         if self.model is None:
             progress(11, f"Загружаю {MODELS[self.key]}")
             try:
@@ -142,7 +142,7 @@ class Recognizer:
             return self.recognize_whisper(wav, seconds, language)
         return self.recognize_segments(wav, seconds, language)
 
-    def recognize_whisper(self, wav: Path, seconds: float, language: str) -> list[str]:
+    def recognize_whisper(self, wav: Path, seconds: float, language: str) -> list[tuple[float, float, str]]:
         audio = read_pcm(wav)
         result = []
         for attempt in range(2):
@@ -150,7 +150,7 @@ class Recognizer:
             try:
                 segments, _ = self.model.transcribe(audio, language=language, vad_filter=True)
                 for segment in segments:
-                    result.append(segment.text)
+                    result.append((segment.start, segment.end, segment.text))
                     progress(15 + 83 * min(1, segment.end / seconds), f"Распознаю · {str(self.device).upper()}")
                 return result
             except RuntimeError as exc:
@@ -163,7 +163,7 @@ class Recognizer:
             self.load_whisper("cpu")
         return result
 
-    def recognize_segments(self, wav: Path, seconds: float, language: str) -> list[str]:
+    def recognize_segments(self, wav: Path, seconds: float, language: str) -> list[tuple[float, float, str]]:
         import torch
         from gigaam.vad_utils import segment_audio_file
 
@@ -174,7 +174,7 @@ class Recognizer:
         )
         result = []
         with torch.inference_mode():
-            for chunk, (_, end) in zip(chunks, boundaries, strict=True):
+            for chunk, (start, end) in zip(chunks, boundaries, strict=True):
                 if self.key == "qwen":
                     text = self.model.transcribe(
                         audio=(chunk.numpy(), 16000), language={"ru": "Russian", "en": "English"}[language],
@@ -186,7 +186,7 @@ class Recognizer:
                     lengths = torch.tensor([chunk.numel()], dtype=torch.long, device=self.device)
                     encoded, encoded_lengths = self.model(signal, lengths, language)
                     text = self.model._decode(encoded, encoded_lengths, lengths, False)["e2e"][0][0]
-                result.append(text)
+                result.append((float(start), float(end), text))
                 progress(15 + 83 * min(1, end / seconds), f"Распознаю · {str(self.device).upper()}")
         return result
 
@@ -236,9 +236,12 @@ def main():
                     language = detect_language(wav)
                     if job.get("report_metadata"):
                         send("metadata", language=language)
-                text = recognizer.recognize(wav, duration, language)
+                segments = recognizer.recognize(wav, duration, language)
+            if job.get("segments_only"):
+                send("done", segments=segments, device=str(recognizer.device))
+                continue
             progress(99, "Сохраняю TXT")
-            output = write_transcript(job, source, text)
+            output = write_transcript(job, source, [text for _, _, text in segments])
             send("done", path=str(output) if output is not None else None)
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
